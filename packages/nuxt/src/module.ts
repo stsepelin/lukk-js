@@ -11,7 +11,7 @@ import {
 } from '@nuxt/kit'
 import { defu } from 'defu'
 import type { LukkMode } from 'lukk-core'
-import { LUKK_BFF_PREFIX, isResolvableBase, isUsableConfirmationHeader, isUsableSessionMaxAge, logoutCookieName, redactCredentials, sessionMaxAgeError, signedOutCookieName } from './runtime/shared'
+import { LUKK_BFF_PREFIX, assertSafeEndpoints, isResolvableBase, isRootRelative, isUsableConfirmationHeader, isUsableSessionMaxAge, logoutCookieName, redactCredentials, sessionMaxAgeError, signedOutCookieName } from './runtime/shared'
 
 export { LUKK_BFF_PREFIX, LUKK_SESSION_COOKIE } from './runtime/shared'
 
@@ -23,11 +23,6 @@ export { LUKK_BFF_PREFIX, LUKK_SESSION_COOKIE } from './runtime/shared'
 function originOf(url: string): string {
   try { return new URL(url).origin }
   catch { return '' }
-}
-
-/** A same-origin base the BROWSER resolves against the page (`direct` mode only). */
-function isRootRelative(value: string): boolean {
-  return value.startsWith('/') && !value.startsWith('//')
 }
 
 /** Whether a URL points at this machine — a dev value that shouldn't reach a production build. */
@@ -350,7 +345,8 @@ export default defineNuxtModule<ModuleOptions>({
     // value the app never uses. (A runtime `NUXT_*` env override still lands after the build;
     // the proxies report that one honestly at request time.)
     const serverLukk = nuxt.options.runtimeConfig.lukk as { baseURL: string, apiTarget: string, sessionMaxAge: unknown, sessionPassword?: string }
-    const publicLukk = nuxt.options.runtimeConfig.public.lukk as { baseURL: string, apiBaseURL: string }
+    const publicLukk = nuxt.options.runtimeConfig.public.lukk as { baseURL: string, apiBaseURL: string, userEndpoint: string }
+    assertSafeEndpoints(serverLukk, publicLukk)
     // Direct mode's base is browser-resolved (the public copy); BFF's is server-fetched.
     const isDirect = options.mode === 'direct'
     const effectiveBase = isDirect ? publicLukk.baseURL : serverLukk.baseURL
@@ -457,13 +453,11 @@ export default defineNuxtModule<ModuleOptions>({
     // that motivated `baseError`. It is fetched with an EMPTY base, which is the one configuration
     // where a protocol-relative value escapes, and it runs on every authenticated SSR render with
     // the sealed session cookie attached.
-    if (options.user.endpoint) {
-      const error = baseError(options.user.endpoint, '`user.endpoint`', true)
+    if (publicLukk.userEndpoint) {
+      const error = baseError(publicLukk.userEndpoint, '`user.endpoint`', true)
       if (error) fail(error)
-      // In BFF mode it MUST be same-origin: the docblock says so, and an absolute URL there would
-      // send the sealed cookie somewhere it was never scoped to.
-      if (!isDirect && isResolvableBase(options.user.endpoint)) {
-        fail(`[lukk-nuxt] \`user.endpoint\` "${redactCredentials(options.user.endpoint)}" must be a same-origin path in bff mode — `
+      if (!isDirect && isResolvableBase(publicLukk.userEndpoint)) {
+        fail(`[lukk-nuxt] \`user.endpoint\` "${redactCredentials(publicLukk.userEndpoint)}" must be a same-origin path in bff mode — `
           + 'it is fetched server-side with the sealed session cookie attached.')
       }
     }
@@ -521,6 +515,9 @@ export default defineNuxtModule<ModuleOptions>({
     addRouteMiddleware({ name: 'lukk-guest', path: resolver.resolve('./runtime/middleware/guest') })
     addRouteMiddleware({ name: 'lukk-verified', path: resolver.resolve('./runtime/middleware/verified') })
     addRouteMiddleware({ name: 'lukk-confirmed', path: resolver.resolve('./runtime/middleware/confirmed') })
+
+    // Check runtime environment overrides before Nitro serves a single page in either mode.
+    addServerPlugin(resolver.resolve('./runtime/server/plugins/endpoint-config'))
 
     // One client plugin for both modes — only the baseURL/transport differs.
     addPlugin(resolver.resolve('./runtime/plugins/client'))

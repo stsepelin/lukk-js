@@ -15,6 +15,11 @@ describe('redactCredentials', () => {
     expect(redactCredentials('https://u:p@ss@api.example.com/auth')).not.toContain('ss@api')
   })
 
+  it.each(['?', '#'])('discards the entire malformed credential when %s precedes the @', (delimiter) => {
+    expect(redactCredentials(`https://user:private${delimiter}tail@api.test/auth`)).toBe('[redacted]')
+    expect(redactCredentials(`https://api.test/path${delimiter}email=foo@bar.test`)).toBe('[redacted]')
+  })
+
   it('leaves a credential-free base untouched', () => {
     expect(redactCredentials('https://api.example.com/auth')).toBe('https://api.example.com/auth')
     expect(redactCredentials('undefined/auth')).toBe('undefined/auth')
@@ -22,6 +27,11 @@ describe('redactCredentials', () => {
 })
 
 describe('isResolvableBase', () => {
+  it('refuses private URL credentials at request time too', () => {
+    expect(isResolvableBase('https://user@api.test')).toBe(false)
+    expect(isResolvableBase('http://:secret@api.test')).toBe(false)
+  })
+
   it('accepts an absolute http(s) URL, with or without a path', () => {
     expect(isResolvableBase('https://api.example.com/auth')).toBe(true)
     expect(isResolvableBase('http://localhost:3000')).toBe(true)

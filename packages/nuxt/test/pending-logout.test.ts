@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { clearPendingLogout, noteSignIn, notePendingLogout, PENDING_LOGOUT_TTL_MS, readPendingLogout, signedInSince } from '../src/runtime/utils/pending-logout'
+import { expireSignIn, clearPendingLogout, noteSignIn, notePendingLogout, PENDING_LOGOUT_TTL_MS, readPendingLogout, signedInSince } from '../src/runtime/utils/pending-logout'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 function memoryStorage() {
   const store = new Map<string, string>()
@@ -13,6 +13,88 @@ function memoryStorage() {
 }
 
 describe('pending logout note (direct mode)', () => {
+  it('removes expired notes on read, and a delayed cleanup never erases a newer family', () => {
+    vi.useFakeTimers()
+    const store = memoryStorage()
+    vi.stubGlobal('sessionStorage', store)
+    const key = 'lukk:logging-out:/app/'
+    notePendingLogout('/app/', 'first')
+    vi.advanceTimersByTime(10)
+    notePendingLogout('/app/', 'second')
+    vi.advanceTimersByTime(59_999)
+    expect(readPendingLogout('/app/')?.fid).toBe('second')
+    vi.advanceTimersByTime(1)
+    expect(store.getItem(key)).toBeNull()
+
+    store.setItem(key, JSON.stringify({ at: Date.now() - 60_000, fid: 'old' }))
+    expect(readPendingLogout('/app/')).toBeUndefined()
+    expect(store.getItem(key)).toBeNull()
+  })
+
+  it('expires only the observed sign-in after one day, including after a page reload', () => {
+    vi.useFakeTimers()
+    const shared = memoryStorage()
+    vi.stubGlobal('localStorage', shared)
+    const key = 'lukk:signed-in-at:/shop/'
+    const day = 86_400_000
+    noteSignIn('/shop/', Date.now())
+    vi.advanceTimersByTime(day - 1)
+    expect(shared.getItem(key)).not.toBeNull()
+    // A sign-in in another tab replaces this record before the older timer runs.
+    shared.setItem(key, String(Date.now()))
+    vi.advanceTimersByTime(1)
+    expect(shared.getItem(key)).toBe(String(Date.now() - 1))
+    expireSignIn('/shop/')
+    vi.advanceTimersByTime(day - 2)
+    expect(shared.getItem(key)).not.toBeNull()
+    vi.advanceTimersByTime(1)
+    expect(shared.getItem(key)).toBeNull()
+
+    shared.setItem(key, String(Date.now() - day))
+    expireSignIn('/shop/')
+    expect(shared.getItem(key)).toBeNull()
+    expect(() => expireSignIn('/shop/')).not.toThrow()
+    shared.setItem(key, String(Date.now() + 1))
+    expireSignIn('/shop/')
+    expect(shared.getItem(key)).toBeNull()
+    vi.stubGlobal('localStorage', { getItem: () => '1', removeItem: () => { throw new Error('denied') } })
+    expect(() => expireSignIn('/shop/')).not.toThrow()
+  })
+
+  it('drops the expired timer handle and does not attempt removal for absent records', () => {
+    vi.useFakeTimers()
+    const shared = memoryStorage()
+    const remove = vi.spyOn(shared, 'removeItem')
+    vi.stubGlobal('localStorage', shared)
+    expireSignIn('/expiry/')
+    expect(remove).not.toHaveBeenCalled()
+
+    noteSignIn('/expiry/', Date.now())
+    vi.advanceTimersByTime(86_400_000)
+    expect(remove).toHaveBeenCalledExactlyOnceWith('lukk:signed-in-at:/expiry/')
+    const clear = vi.spyOn(globalThis, 'clearTimeout')
+    noteSignIn('/expiry/', Date.now())
+    expect(clear).toHaveBeenCalledExactlyOnceWith(undefined)
+    clear.mockRestore()
+  })
+
+  it('leaves other scopes intact, ignores unavailable storage, and bounds timers on repeated sign-in', () => {
+    vi.useFakeTimers()
+    const shared = memoryStorage()
+    vi.stubGlobal('localStorage', shared)
+    noteSignIn('/app/', Date.now())
+    noteSignIn('/app/', Date.now())
+    noteSignIn('/admin/', Date.now())
+    expect(vi.getTimerCount()).toBe(2)
+    vi.stubGlobal('localStorage', undefined)
+    expect(() => vi.advanceTimersByTime(86_400_000)).not.toThrow()
+    expect(() => expireSignIn('/app/')).not.toThrow()
+    vi.stubGlobal('localStorage', shared)
+    expireSignIn('/admin/')
+    expect(shared.getItem('lukk:signed-in-at:/app/')).not.toBeNull()
+    expect(shared.getItem('lukk:signed-in-at:/admin/')).toBeNull()
+  })
+
   it('notes the time and the session\'s family, reads it back, and clears it', () => {
     vi.stubGlobal('sessionStorage', memoryStorage())
 
@@ -38,6 +120,7 @@ describe('pending logout note (direct mode)', () => {
     vi.stubGlobal('localStorage', memoryStorage())
     notePendingLogout(undefined, undefined, 1_000)
 
+    vi.useFakeTimers({ now: 2_000 })
     noteSignIn(undefined, 999)
     expect(readPendingLogout(undefined, 2_000)).toEqual({ at: 1_000 })
     noteSignIn(undefined, 1_000)
@@ -53,6 +136,7 @@ describe('pending logout note (direct mode)', () => {
     vi.stubGlobal('sessionStorage', memoryStorage())
     vi.stubGlobal('localStorage', memoryStorage())
 
+    vi.useFakeTimers({ now: 3_000 })
     noteSignIn(undefined, 2_000) // the later sign-in answers first
     noteSignIn(undefined, 1_000) // the slow one lands after it, having been SENT earlier
     expect(signedInSince(undefined, 2_000)).toBe(true)
@@ -163,6 +247,7 @@ describe('pending logout note (direct mode)', () => {
     notePendingLogout('/shop/', undefined, 1_000)
 
     expect(readPendingLogout(undefined, 2_000)).toBeUndefined()
+    vi.useFakeTimers({ now: 2_000 })
     noteSignIn('/shop/', 1_500)
     expect(readPendingLogout('/shop/', 2_000)).toBeUndefined()
     expect(readPendingLogout('/admin/', 2_000)).toEqual({ at: 1_000 })

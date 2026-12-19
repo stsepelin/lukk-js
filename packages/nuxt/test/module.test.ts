@@ -143,7 +143,7 @@ describe('lukk-nuxt module', () => {
 
     kit.addServerPlugin.mockClear()
     setup({ baseURL: 'https://api/auth', mode: 'direct' })
-    expect(kit.addServerPlugin).not.toHaveBeenCalled()
+    expect(kit.addServerPlugin.mock.calls.map(c => c[0])).toEqual(['./runtime/server/plugins/endpoint-config'])
   })
 
   it('warns on a session.name that is not a cookie-safe slug, but not on a valid one / when unset', () => {
@@ -323,9 +323,38 @@ describe('lukk-nuxt module', () => {
   it('never echoes credentials from a base into a build log', () => {
     // These messages land in CI logs and, in dev, the browser error overlay.
     expect(() => setup({ baseURL: 'https://user:hunter2@api.example.com/auth?t=1', mode: 'bff' }))
-      .toThrow(/\/\/\*\*\*@api\.example\.com/)
+      .toThrow('URL credentials')
     expect(() => setup({ baseURL: 'https://user:hunter2@api.example.com/auth?t=1', mode: 'bff' }))
       .not.toThrow(/hunter2/)
+  })
+
+  it.each([
+    { baseURL: 'https://u@api.test' },
+    { api: { target: 'https://:p%40ss@api.test' } },
+    { user: { endpoint: 'https://u:pass@api.test/user' } },
+  ])('refuses URL user information in direct mode before publishing config (%j)', (option) => {
+    expect(() => setup({ mode: 'direct', baseURL: 'https://api.test/auth', ...option })).toThrow('URL credentials')
+  })
+
+  it.each(['baseURL', 'apiBaseURL', 'userEndpoint'])('checks the public %s override even in BFF mode', (field) => {
+    const runtimeConfig = { public: { lukk: { [field]: 'https://user:private@api.test/' } } }
+    const build = () => setup({ mode: 'bff', baseURL: 'https://api.test/auth' }, { runtimeConfig })
+    expect(build).toThrow('URL credentials')
+    expect(build).not.toThrow('private')
+  })
+
+  it('validates the effective BFF user endpoint, including a public override', () => {
+    const runtimeConfig = { public: { lukk: { userEndpoint: 'https://other.test/me' } } }
+    expect(() => setup({ mode: 'bff', baseURL: 'https://api.test/auth' }, { runtimeConfig })).toThrow('same-origin path')
+  })
+
+  it.each(['?', '#'])('keeps malformed URL credentials containing %s out of build diagnostics', (delimiter) => {
+    const build = () => setup({ mode: 'bff', baseURL: `https://user:private${delimiter}tail@api.test/auth` })
+    expect(build).toThrow()
+    expect(build).not.toThrow(/user|private|tail/)
+    const numeric = () => setup({ mode: 'direct', baseURL: `https://user:123${delimiter}tail@api.test/auth` })
+    expect(numeric).toThrow('query or fragment')
+    expect(numeric).not.toThrow(/user|123|tail/)
   })
 
   it('reports rather than throws during `nuxt prepare`, so postinstall/typecheck still work', () => {
@@ -513,6 +542,7 @@ describe('session secret and user endpoint validation', () => {
     expect(() => setup({ ...base, session, user: { endpoint: 'undefined/me' } })).toThrow(/not a valid absolute URL/)
     expect(() => setup({ ...base, session, user: { endpoint: 'https://elsewhere.test/me' } })).toThrow(/same-origin path in bff mode/)
     expect(() => setup({ ...base, session, user: { endpoint: '/api/me' } })).not.toThrow()
+    expect(() => setup({ ...base, session, user: { endpoint: '/api/me?email=x@y.example' } })).not.toThrow()
 
     // Direct mode legitimately points at another origin — that's where the app's API lives.
     expect(() => setup({ baseURL: 'https://api.example.com/auth', mode: 'direct', user: { endpoint: 'https://api.example.com/me' } })).not.toThrow()
@@ -571,6 +601,7 @@ describe('lukk-nuxt module — what it registers, and when it speaks up', () => 
       { route: '/api/**', handler: './runtime/server/api-proxy' },
     ])
     expect(kit.addServerPlugin.mock.calls.map(c => c[0])).toEqual([
+      './runtime/server/plugins/endpoint-config',
       './runtime/server/plugins/streaming-render',
       './runtime/server/plugins/finish-logout-render',
       './runtime/server/plugins/shared-ended-sessions',

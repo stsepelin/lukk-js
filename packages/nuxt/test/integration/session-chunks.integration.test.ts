@@ -63,7 +63,7 @@ it('keeps large signatures sealed through sign-in, SSR and API refresh, and clea
     async function request(path: string, count = 3) {
       const method = path.startsWith(LUKK_BFF_PREFIX) ? 'POST' : 'GET'
       const response = await new Promise<import('node:http').IncomingMessage>((resolve, reject) => {
-        httpRequest(origin + path, { method, maxHeaderSize, headers: { cookie } }, resolve).on('error', reject).end()
+        httpRequest(origin + path, { method, maxHeaderSize, headers: { cookie, origin } }, resolve).on('error', reject).end()
       })
       let data = ''
       for await (const chunk of response) data += chunk

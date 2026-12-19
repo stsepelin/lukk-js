@@ -183,7 +183,7 @@ class Browser {
 
   /** Send now with the cookie held now; the response's cookie is taken when it is applied. */
   async send(method: string, path: string, headers: Record<string, string> = {}): Promise<{ status: number, body: string, setCookie: string[], apply: () => void }> {
-    const res = await fetch(`${appURL}${path}`, { method, headers: { cookie: `${COOKIE}=${this.cookie}`, ...headers } })
+    const res = await fetch(`${appURL}${path}`, { method, headers: { origin: appURL, cookie: `${COOKIE}=${this.cookie}`, ...headers } })
     const body = await res.text()
     const setCookie = res.headers.getSetCookie()
     return { status: res.status, body, setCookie, apply: () => this.take(setCookie) }

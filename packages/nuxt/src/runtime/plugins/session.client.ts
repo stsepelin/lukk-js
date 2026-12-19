@@ -2,7 +2,7 @@ import { useLukkAuth } from '../composables/useLukkAuth'
 import { READY_KEY } from '../keys'
 import { useLukkSecret } from '../utils/secrets'
 import { clearLogoutCookie, hasLogoutCookie, logoutNoteAt, setLogoutCookie } from '../utils/logout-cookie'
-import { clearPendingLogout, readPendingLogout, signedInSince } from '../utils/pending-logout'
+import { clearPendingLogout, expireSignIn, readPendingLogout, signedInSince } from '../utils/pending-logout'
 import { restoreState } from '../utils/restore-state'
 import { tokenFamily } from '../utils/token-subject'
 import { defineNuxtPlugin, useNuxtApp, useRuntimeConfig, useState } from '#imports'
@@ -28,6 +28,7 @@ export default defineNuxtPlugin({
     const ready = useState<boolean>(READY_KEY, () => false)
     const state = restoreState(useNuxtApp())
     state.started = true
+    expireSignIn(state.scope)
 
     try {
       // A previous page started a logout it may not have finished — it navigated away first, and this

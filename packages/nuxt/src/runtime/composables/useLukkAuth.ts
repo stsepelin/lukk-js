@@ -6,7 +6,7 @@ import { CONFIRMED_KEY, READY_KEY, RESTORE_FAILED_KEY, USER_KEY } from '../keys'
 import { useLukkSecret } from '../utils/secrets'
 import { FOLLOW_SESSION, SIGN_IN } from '../utils/sign-in'
 import { isAuthRejection, underAppBase } from '../shared'
-import { clearPendingLogout, notePendingLogout, signedInSince } from '../utils/pending-logout'
+import { clearPendingLogout, notePendingLogout, SIGN_IN_RETENTION_MS, signedInSince } from '../utils/pending-logout'
 import { acrossTabs, cancelPendingStepUp, restoreState, settleRefresh, signIn } from '../utils/restore-state'
 import { clearLogoutCookie, setLogoutCookie } from '../utils/logout-cookie'
 import { tokenFamily, tokenSubject } from '../utils/token-subject'
@@ -280,7 +280,9 @@ export function useLukkAuth(): LukkAuth {
     // the finishing page loaded. A sign-in sent before that page loaded but landing after it is still a
     // sign-in since the logout, and must survive.
     const askedAt = finishing ?? Date.now()
-    const moot = () => signedInSince(state.scope, askedAt)
+    // A suspended page can wake after evidence of a replacement sign-in has expired.
+    // Once that information is lost the old intent can no longer safely end a session.
+    const moot = () => Date.now() - askedAt >= SIGN_IN_RETENTION_MS || signedInSince(state.scope, askedAt)
     if (import.meta.client && finishing === undefined) {
       if (noteCookie) setLogoutCookie(noteCookie, askedAt)
       else notePendingLogout(state.scope, tokenFamily(access.value))

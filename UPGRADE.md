@@ -24,7 +24,15 @@ default is safe.
 
 ---
 
-## Upgrading to the next patch release from 0.12.0
+## Upgrading to 0.13.0 from 0.12.0
+
+### Endpoint configuration and cookie-authenticated requests (`lukk-nuxt`)
+
+**Medium impact.** Remove usernames and passwords from auth URLs, API targets and user endpoints, including runtime overrides. Nuxt checks these settings during setup and Nitro checks runtime overrides before serving requests. Use private server configuration for secrets. If a direct-mode build exposed credentials, rotate them and replace the published artifacts. Keep BFF user endpoints on a root-relative path and keep queries and fragments out of base URLs.
+
+Both BFF proxies now reject cookie-bearing requests other than GET and HEAD with `403` when neither a matching `Origin` nor `Sec-Fetch-Site: same-origin` is present. Preserve the browser's real headers at the edge. For trusted server callers, supply the application's actual origin and host. Never synthesize proof for untrusted requests. Requests with a foreign origin or cross-site or same-site metadata remain blocked.
+
+**Low impact.** Direct-mode logout notes expire after one minute. Both modes retain the sign-in timestamp for one day to avoid sending a suspended logout against a newer session. Older unsent logout attempts stand down. Active pages schedule cleanup and the next page load checks for stale records. Cleanup depends on browser scheduling and storage access.
 
 ### Large sealed sessions in BFF mode
 
@@ -102,7 +110,7 @@ longer unwrapped; return the user without the envelope, or shape it yourself.
 **Low impact.** `baseURL` or `api.target` on `http://` to a host other than this machine logs a warning
 at build. Nothing fails; ignore it if the network between the two encrypts the traffic itself.
 
-### Removing a passkey or a confirmed second factor signs out other devices (lukk after 0.7.0)
+### Removing a passkey or a confirmed second factor signs out other devices (lukk 0.8.0)
 
 **Low impact.** A server change (see lukk's
 [UPGRADE.md](https://github.com/stsepelin/lukk/blob/main/UPGRADE.md)): the device that removed it stays
