@@ -24,7 +24,7 @@ default is safe.
 
 ---
 
-## Next patch after 0.13.0
+## Upgrading to 0.13.1 from 0.13.0
 
 ### Direct-mode logout notes
 
