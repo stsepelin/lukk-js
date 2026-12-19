@@ -1,7 +1,12 @@
+import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { expireSignIn, clearPendingLogout, noteSignIn, notePendingLogout, PENDING_LOGOUT_TTL_MS, readPendingLogout, signedInSince } from '../src/runtime/utils/pending-logout'
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
+
+function expectedHash(scope: string, at: number, fid: string) {
+  return createHash('sha256').update(JSON.stringify([scope, at, fid])).digest('base64url')
+}
 
 function memoryStorage() {
   const store = new Map<string, string>()
@@ -13,6 +18,34 @@ function memoryStorage() {
 }
 
 describe('pending logout note (direct mode)', () => {
+  it('writes only a time and a digest bound to this logout and app, synchronously', () => {
+    const store = memoryStorage()
+    vi.stubGlobal('sessionStorage', store)
+    const fid = 'private-session-id'
+    for (const [scope, at] of [['/', 1000], ['/shop/', 1000], ['/', 1001]] as const) {
+      notePendingLogout(scope, fid, at)
+      const raw = store.getItem(`lukk:logging-out:${scope}`)!
+      expect(raw).not.toContain(fid)
+      expect(JSON.parse(raw)).toEqual({ requestedAt: at, familyHash: expectedHash(scope, at, fid) })
+    }
+  })
+
+  it('still matches a legacy note when the browser refuses its rewrite', () => {
+    const setItem = vi.fn(() => { throw new Error('quota') })
+    vi.stubGlobal('sessionStorage', { getItem: () => JSON.stringify({ at: 1000, fid: 'legacy' }), setItem })
+    expect(readPendingLogout(undefined, 1100)).toEqual({ at: 1000, familyHash: expectedHash('/', 1000, 'legacy') })
+    expect(setItem).toHaveBeenCalledOnce()
+  })
+
+  it('never treats a damaged digest as permission for a time-only logout', () => {
+    const storage = memoryStorage()
+    vi.stubGlobal('sessionStorage', storage)
+    for (const note of [{ requestedAt: 1000 }, { requestedAt: 1000, familyHash: 3 }, { requestedAt: 0, familyHash: 'invalid' }]) {
+      storage.setItem('lukk:logging-out:/', JSON.stringify(note))
+      expect(readPendingLogout(undefined, 1100)).toBeUndefined()
+    }
+  })
+
   it('removes expired notes on read, and a delayed cleanup never erases a newer family', () => {
     vi.useFakeTimers()
     const store = memoryStorage()
@@ -22,7 +55,7 @@ describe('pending logout note (direct mode)', () => {
     vi.advanceTimersByTime(10)
     notePendingLogout('/app/', 'second')
     vi.advanceTimersByTime(59_999)
-    expect(readPendingLogout('/app/')?.fid).toBe('second')
+    expect(readPendingLogout('/app/')?.familyHash).toBe(expectedHash('/app/', Date.now() - 59_999, 'second'))
     vi.advanceTimersByTime(1)
     expect(store.getItem(key)).toBeNull()
 
@@ -50,9 +83,10 @@ describe('pending logout note (direct mode)', () => {
     const key = 'lukk:logging-out:/app/'
     const note = { at: Date.now() - 50_000, fid: 'first' }
     store.setItem(key, JSON.stringify(note))
-    expect(readPendingLogout('/app/')).toEqual(note)
+    expect(readPendingLogout('/app/')).toEqual({ at: note.at, familyHash: expectedHash('/app/', note.at, 'first') })
     vi.advanceTimersByTime(9_999)
-    expect(readPendingLogout('/app/')).toEqual(note)
+    expect(JSON.parse(store.getItem(key)!)).toEqual({ requestedAt: note.at, familyHash: expectedHash('/app/', note.at, 'first') })
+    expect(readPendingLogout('/app/')?.at).toBe(note.at)
     vi.advanceTimersByTime(1)
     expect(store.getItem(key)).toBeNull()
   })
@@ -63,7 +97,7 @@ describe('pending logout note (direct mode)', () => {
     vi.stubGlobal('sessionStorage', store)
     const key = 'lukk:logging-out:/app/'
     store.setItem(key, JSON.stringify({ at: Date.now() - 59_999, fid: 'old' }))
-    expect(readPendingLogout('/app/')?.fid).toBe('old')
+    expect(readPendingLogout('/app/')?.familyHash).toBe(expectedHash('/app/', Date.now() - 59_999, 'old'))
     const replacement = JSON.stringify({ at: Date.now(), fid: 'new' })
     store.setItem(key, replacement)
     vi.advanceTimersByTime(1)
@@ -139,7 +173,7 @@ describe('pending logout note (direct mode)', () => {
 
     expect(readPendingLogout(undefined, 2_000)).toBeUndefined()
     notePendingLogout(undefined, 'fam-1', 1_000)
-    expect(readPendingLogout(undefined, 2_000)).toEqual({ at: 1_000, fid: 'fam-1' })
+    expect(readPendingLogout(undefined, 2_000)).toEqual({ at: 1_000, familyHash: expectedHash('/', 1_000, 'fam-1') })
     notePendingLogout(undefined, undefined, 1_500) // a new logout, session unknown
     expect(readPendingLogout(undefined, 2_000)).toEqual({ at: 1_500 })
     clearPendingLogout()
@@ -168,7 +202,7 @@ describe('pending logout note (direct mode)', () => {
     expect(signedInSince(undefined, 1_001)).toBe(false)
 
     notePendingLogout(undefined, 'fam-1', 1_000)
-    expect(readPendingLogout(undefined, 2_000)).toEqual({ at: 1_000, fid: 'fam-1' })
+    expect(readPendingLogout(undefined, 2_000)).toEqual({ at: 1_000, familyHash: expectedHash('/', 1_000, 'fam-1') })
   })
 
   it('never moves the sign-in record backwards — a slow sign-in answering last would revive a moot note', () => {

@@ -7,6 +7,7 @@ import { __test, ssrPayload, useState } from './mocks/imports'
 import clientPlugin, { REPLACED_SESSION_RETRY_DELAY_MS } from '../src/runtime/plugins/client'
 
 import sessionPlugin from '../src/runtime/plugins/session.client'
+import { notePendingLogout } from '../src/runtime/utils/pending-logout'
 import { useLukkSecret } from '../src/runtime/utils/secrets'
 
 const captured: {
@@ -421,7 +422,7 @@ describe('session.client plugin — a logout the previous page never finished', 
 
     it('restores, and ends what it restored when it is the session the logout was for', async () => {
       vi.stubGlobal('sessionStorage', fakeStorage)
-      store.set('lukk:logging-out:/', JSON.stringify({ at: Date.now(), fid: 'F1' }))
+      notePendingLogout('/', 'F1')
       restoresAs('F1')
       logout.mockRejectedValueOnce({ status: 503 }) // swallowed like the others
 
@@ -463,7 +464,7 @@ describe('session.client plugin — a logout the previous page never finished', 
 
     it('keeps a newer session the cookie holds by now — from another tab, an SSO callback, anywhere — and drops the note', async () => {
       vi.stubGlobal('sessionStorage', fakeStorage)
-      store.set('lukk:logging-out:/', JSON.stringify({ at: Date.now(), fid: 'F1' }))
+      notePendingLogout('/', 'F1')
       restoresAs('F2')
       const announce = vi.fn()
       restoreState(__test.nuxtApp).announce = announce

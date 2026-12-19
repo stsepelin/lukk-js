@@ -24,6 +24,14 @@ default is safe.
 
 ---
 
+## Next patch after 0.13.0
+
+### Direct-mode logout notes
+
+The internal `lukk:logging-out:` record now stores a SHA-256 digest of the app scope, logout time and session family ID when a family is known. A reloaded page compares the restored family with the digest before finishing logout. The digest is still pseudonymous data. Keep it out of logs and analytics.
+
+The client reads pending 0.13.0 notes and replaces their raw IDs when the browser permits storage writes. This preserves the original one-minute deadline. An older client ignores the new family-bound format, so a rollback during that minute can leave an interrupted logout unfinished. No application configuration or BFF cookie changes are required.
+
 ## Upgrading to 0.13.0 from 0.12.0
 
 ### Endpoint configuration and cookie-authenticated requests (`lukk-nuxt`)

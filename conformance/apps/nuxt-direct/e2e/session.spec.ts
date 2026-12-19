@@ -52,7 +52,7 @@ test('a logout the page never awaited still ends the session', async ({ page }) 
 test('the next page ends only the session that logout was for — not one signed in since', async ({ page, context }) => {
   // The case the FAMILY makes the difference for: the sign-in that happens while this tab is away does
   // not go through lukk-js at all, and the tab's own record of sign-ins is wiped. All the returning tab
-  // has to go on is the note's `fid` versus the session it restores — the older time-based rule would
+  // has to go on is the note's family digest versus the session it restores — the older time-based rule would
   // see an untouched note, no recorded sign-in, and end B.
   const a = await freshUser(page)
   const b = await freshUser(page)
@@ -71,7 +71,10 @@ test('the next page ends only the session that logout was for — not one signed
   // about B SURVIVING, which an implementation with no note mechanism at all satisfies too.
   const note = await page.evaluate(() => sessionStorage.getItem('lukk:logging-out:/'))
   expect(note, 'the tab left a note naming the session it was logging out of').toBeTruthy()
-  expect(JSON.parse(note!).fid).toBeTruthy()
+  expect(JSON.parse(note!)).toEqual({
+    requestedAt: expect.any(Number),
+    familyHash: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+  })
 
   // B signs in straight against lukk — no lukk-js, so nothing is recorded in this browser's storage.
   const signedIn = await page.request.post(`${API_ROOT}/auth/login`, {

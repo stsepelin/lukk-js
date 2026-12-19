@@ -99,6 +99,9 @@ importers:
       ofetch:
         specifier: ^1.5.1
         version: 1.5.1
+      ohash:
+        specifier: 2.0.12
+        version: 2.0.12
     devDependencies:
       '@nuxt/module-builder':
         specifier: ^0.8.4

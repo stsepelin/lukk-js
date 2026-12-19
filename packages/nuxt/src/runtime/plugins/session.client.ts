@@ -2,7 +2,7 @@ import { useLukkAuth } from '../composables/useLukkAuth'
 import { READY_KEY } from '../keys'
 import { useLukkSecret } from '../utils/secrets'
 import { clearLogoutCookie, hasLogoutCookie, logoutNoteAt, setLogoutCookie } from '../utils/logout-cookie'
-import { clearPendingLogout, expireSignIn, readPendingLogout, signedInSince } from '../utils/pending-logout'
+import { clearPendingLogout, expireSignIn, logoutFamilyHash, readPendingLogout, signedInSince } from '../utils/pending-logout'
 import { restoreState } from '../utils/restore-state'
 import { tokenFamily } from '../utils/token-subject'
 import { defineNuxtPlugin, useNuxtApp, useRuntimeConfig, useState } from '#imports'
@@ -66,13 +66,14 @@ export default defineNuxtPlugin({
       }
       // Direct, for a known session: restore, and end what was restored only if it is that session. The
       // cookie may hold a newer sign-in by now, from anywhere.
-      else if (note?.fid !== undefined) {
+      else if (note?.familyHash !== undefined) {
         await auth.initSession()
         // Stryker disable next-line ArrowFunction: equivalent — the client plugin creates this key first, and `tokenFamily` reads undefined and null alike.
         const access = useLukkSecret('access')
         // On the restored session's FAMILY, not on `loggedIn`: an app with no `user.endpoint` never reads as
         // logged in, and this branch would then drop the note of a session the restore had just renewed.
-        if (tokenFamily(access.value) === note.fid) {
+        const fid = tokenFamily(access.value)
+        if (fid !== undefined && logoutFamilyHash(state.scope, note.at, fid) === note.familyHash) {
           await auth.logout().catch(() => {})
           // Stood down (a sign-in since, recorded by another tab): the session is live and this page has
           // already restored it, so only the flag needs clearing — left set, it renders this page signed
