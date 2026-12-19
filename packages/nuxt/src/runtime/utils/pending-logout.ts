@@ -1,3 +1,5 @@
+import { digest } from 'ohash/crypto'
+
 /**
  * DIRECT mode's per-tab note that a logout was started and hasn't finished. (BFF mode notes it in a
  * cookie the server reads — see `logout-cookie`.)
@@ -7,7 +9,7 @@
  * the navigation (`sessionStorage` is per tab), so the next page finishes the logout before restoring
  * anything.
  *
- * It names the session it was for — the access token's `fid` (its refresh-token family) — and the next
+ * It records a digest of the session's refresh-token family for this logout. The next
  * page ends only THAT one: it restores first, and logs out if the session it got is the same. The
  * cookie is shared by every tab, so by then it may hold a newer sign-in — from another tab, an SSO
  * callback, anything — and a note that couldn't tell them apart ended it.
@@ -46,8 +48,21 @@ function schedule(key: string, delay: number, remove: () => void): void {
 export interface PendingLogout {
   /** When the logout was asked for. */
   at: number
-  /** The session it was for, when known. */
-  fid?: string
+  /** A comparison value scoped to this logout, when the session was known. */
+  familyHash?: string
+}
+
+// A navigation can start in the same turn as logout(). Derive the marker synchronously.
+// The timestamp and scope keep separate logout attempts from sharing a stable identifier.
+export function logoutFamilyHash(scope: string | undefined, at: number, fid: string): string {
+  return digest(JSON.stringify([scope ?? '/', at, fid]))
+}
+
+function saveNote(scope: string | undefined, { at, familyHash }: PendingLogout): void {
+  // A pre-upgrade reader must ignore an unfamiliar family marker. With an "at"
+  // field it would fall back to time alone and could log out a replacement session.
+  const stored = familyHash === undefined ? { at } : { requestedAt: at, familyHash }
+  sessionStorage.setItem(noteKey(scope), JSON.stringify(stored))
 }
 
 // Storage is touched directly, inside each caller's `try`: on the server it is undeclared, and where the
@@ -55,9 +70,9 @@ export interface PendingLogout {
 
 /** Note a logout asked for at `now`, for the session `fid` if known. */
 export function notePendingLogout(scope?: string, fid?: string, now = Date.now()): void {
-  // `JSON.stringify` drops an undefined `fid`, so a note for an unknown session carries only `at`.
   try {
-    sessionStorage.setItem(noteKey(scope), JSON.stringify({ at: now, fid }))
+    const familyHash = fid === undefined ? undefined : logoutFamilyHash(scope, now, fid)
+    saveNote(scope, { at: now, familyHash })
     schedule(noteKey(scope), PENDING_LOGOUT_TTL_MS, () => clearPendingLogout(scope, now))
   }
   catch { /* no note */ }
@@ -124,10 +139,19 @@ export function readPendingLogout(scope?: string, now = Date.now()): PendingLogo
     clearPendingLogout(scope, note.at)
     return undefined
   }
+  // Convert a live 0.13.0 note before attempting restore. Preserve its deadline
+  // and continue comparing families even if the storage quota prevents a rewrite.
+  let familyHash = note.familyHash
+  if (note.fid !== undefined) {
+    familyHash = logoutFamilyHash(scope, note.at, note.fid)
+    try { saveNote(scope, { at: note.at, familyHash }) }
+    catch { /* read-only storage */ }
+  }
   // Navigation discards the original timer. If restore fails, the note still
   // expires at its original deadline, even without another read.
   schedule(noteKey(scope), PENDING_LOGOUT_TTL_MS - age, () => clearPendingLogout(scope, note.at))
-  return note.fid !== undefined || !signedInSince(scope, note.at) ? note : undefined
+  if (familyHash !== undefined) return { at: note.at, familyHash }
+  return signedInSince(scope, note.at) ? undefined : { at: note.at }
 }
 
 /** Was a sign-in sent, in any tab, at or after `at`? */
@@ -144,9 +168,12 @@ export function signedInSince(scope: string | undefined, at: number, now = Date.
   return last >= at
 }
 
-function readNote(raw: string | null | undefined): PendingLogout | undefined {
+function readNote(raw: string | null | undefined): (PendingLogout & { fid?: string }) | undefined {
   try {
-    const note = JSON.parse(raw ?? '') as Partial<PendingLogout> | null
+    const note = JSON.parse(raw ?? '') as { requestedAt?: unknown, familyHash?: unknown, at?: unknown, fid?: unknown } | null
+    if (typeof note?.requestedAt === 'number' && note.requestedAt > 0 && typeof note.familyHash === 'string') {
+      return { at: note.requestedAt, familyHash: note.familyHash }
+    }
     // Stryker disable next-line OptionalChaining: equivalent — for a stored `null`, `note.at` throws inside this try and reads as no note all the same.
     if (typeof note?.at !== 'number' || !(note.at > 0)) return undefined
     return typeof note.fid === 'string' ? { at: note.at, fid: note.fid } : { at: note.at }

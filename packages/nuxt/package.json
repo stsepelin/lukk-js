@@ -45,7 +45,8 @@
     "defu": "^6.1.4",
     "h3": "^1.15.0",
     "lukk-core": "workspace:*",
-    "ofetch": "^1.5.1"
+    "ofetch": "^1.5.1",
+    "ohash": "2.0.12"
   },
   "devDependencies": {
     "@nuxt/module-builder": "^0.8.4",

@@ -377,7 +377,8 @@ describe('logout() with an access token lukk rejects', () => {
 
     await useLukkAuth().logout()
 
-    expect(seen).toEqual([{ at: expect.any(Number), fid: 'fam-7' }])
+    expect(seen).toEqual([{ requestedAt: expect.any(Number), familyHash: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) }])
+    expect(JSON.stringify(seen)).not.toContain('fam-7')
   })
 
   it('in BFF mode, notes it in the cookie the next page load carries to the server — not in sessionStorage', async () => {
