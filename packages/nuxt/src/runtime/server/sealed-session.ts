@@ -1,5 +1,6 @@
 import type { H3Event, SessionConfig } from 'h3'
-import { getCookie, unsealSession } from 'h3'
+import { unsealSession } from 'h3'
+import { readSessionCookie } from './session-chunks'
 import type { TokenSession } from './refresh'
 import { isUsableSessionMaxAge, sessionMaxAgeError } from '../shared'
 
@@ -25,7 +26,7 @@ export async function readSealedSession(event: H3Event, password: string | undef
  * under when it ends. Still read-only: nothing is minted or slid.
  */
 export async function readSealedSessionWithId(event: H3Event, password: string | undefined, name: string): Promise<{ id?: string, data: TokenSession }> {
-  const sealed = getCookie(event, name)
+  const sealed = readSessionCookie(event, name)
   if (!sealed || !password) return { data: {} }
   try {
     const unsealed = await unsealSession(event, { password, name }, sealed) as { id?: string, data?: TokenSession }

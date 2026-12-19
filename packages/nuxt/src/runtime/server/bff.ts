@@ -1,11 +1,12 @@
 import type { H3Event } from 'h3'
 import { isTokenPair, retryAfterSeconds } from 'lukk-core'
-import { defineEventHandler, deleteCookie, getCookie, getRequestHeader, getResponseHeader, readRawBody, setResponseHeader, setResponseStatus, useSession } from 'h3'
+import { defineEventHandler, deleteCookie, getCookie, getRequestHeader, getResponseHeader, readRawBody, setResponseHeader, setResponseStatus } from 'h3'
 import { useRuntimeConfig } from '#imports'
 import { LUKK_BFF_PREFIX, LUKK_SSR_HEADER, confirmationHeaderName, logoutCookieName, sessionCookieName, signedOutCookieName } from '../shared'
 import { fetchUpstream, isForeignOrigin, isForeignSubresource, pathTooLong, rejectUnresolvedTarget, reportProxyFailure, requestPath, resolveTarget, routeWithin, unroutable, varyWithCookie, viaHeader, visitorIp } from './proxy-utils'
 import { endSession, newSessionId, sessionEnded, sessionKey, sessionReplaced, withholdSessionCookie } from './ended-sessions'
 import { revokeDroppedSession } from './revoke-dropped'
+import { openTokenSession } from './session-chunks'
 import { readSealedSessionWithId, sessionCookie, sessionSeal } from './sealed-session'
 import { warnIfSessionTooLarge } from './session-size'
 import { deliverPair, dropConfirmation, endedOrConfirmationCarried, headPair, holdConfirmation, holdHead, refreshOnce, type TokenSession } from './refresh'
@@ -68,9 +69,7 @@ export default defineEventHandler(async (event) => {
   // The path ends where the RAW request target's query starts (`requestPath`): `event.path` is decoded, and split at
   // its first `?`, `/logout%3Fx` was forwarded — and judged by every rule below — as lukk's `/logout`. The query
   // itself is never forwarded: no lukk route reached through here reads one.
-  const path = requestPath(event).path.slice(LUKK_BFF_PREFIX.length)
-  // Stryker disable next-line StringLiteral: equivalent — `resolveTarget` resolves '' and '/' to the same URL, and neither is a subpath branched on below. Kept so the log names a path.
-  const subpath = path || '/'
+  const subpath = requestPath(event).path.slice(LUKK_BFF_PREFIX.length)
   const target = resolveTarget(baseURL, subpath)
   // Bounded before the session is read or the path judged, as the app-API proxy bounds its own (`pathTooLong`).
   if (target && pathTooLong(target)) {
@@ -95,7 +94,7 @@ export default defineEventHandler(async (event) => {
   let rwSession: ReturnType<typeof openSession> | null = null
   const session = () => (rwSession ??= openSession(event, sessionPassword, sessionName, cookieOptions, sessionMaxAge))
 
-  if (!target) return rejectUnresolvedTarget(event, baseURL, 'lukk `baseURL`', subpath)
+  if (!target) return rejectUnresolvedTarget(event, baseURL, 'lukk `baseURL`')
   // Every route rule below is decided on THIS — the route lukk's router will match for `target` — never
   // on `subpath`. The upstream URL collapses dot segments and Laravel trims a trailing slash, so
   // `/./refresh`, `/refresh/` and `/a/../refresh` all reach lukk's refresh route while comparing unequal
@@ -509,7 +508,7 @@ function openSession(event: H3Event, password: string, name: string, cookie: Ses
   // HttpOnly and SameSite=Strict. Nothing here reads it, but a session primitive shouldn't leave
   // a second door open.
   // `seal`: every seal written gets a lifetime (see `sessionSeal`).
-  return useSession<TokenSession>(event, { password, name, cookie, sessionHeader: false, seal: sessionSeal(maxAge) })
+  return openTokenSession(event, { password, name, cookie, sessionHeader: false, seal: sessionSeal(maxAge) })
 }
 
 function isConfirmation(value: unknown): value is { confirmation_token: string } {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LukkError } from 'lukk-core'
 
 // useLukkForm submits through useLukkFetch — mock it with a controllable fake.
@@ -12,7 +12,20 @@ import { useState } from './mocks/imports'
 
 const val422 = (errors: Record<string, string[]>): LukkError => ({ status: 422, message: 'The given data was invalid.', errors })
 
-beforeEach(() => { api.mockReset().mockResolvedValue({ ok: true }) })
+beforeEach(() => {
+  api.mockReset().mockResolvedValue({ ok: true })
+  // A single character enumerates to itself. Catch accidental recursion into
+  // strings in both file detection and multipart encoding at the first descent.
+  for (const method of ['values', 'entries'] as const) {
+    const enumerate = Object[method]
+    vi.spyOn(Object, method).mockImplementation((value) => {
+      if (typeof value === 'string') throw new TypeError('Form strings are leaves')
+      return enumerate(value)
+    })
+  }
+})
+
+afterEach(() => vi.restoreAllMocks())
 
 describe('useLukkForm', () => {
   it('starts from the initial data, clean and idle', () => {

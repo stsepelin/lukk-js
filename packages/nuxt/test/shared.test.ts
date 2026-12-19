@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { confirmationHeaderName, isAuthRejection, isResolvableBase, isSessionCookieName, LUKK_SESSION_COOKIE, redactCredentials, sessionCookieName } from '../src/runtime/shared'
 
 describe('redactCredentials', () => {
+  it('omits configuration queries and fragments even in malformed URLs', () => {
+    expect(redactCredentials('undefined/auth?code=private')).toBe('undefined/auth')
+    expect(redactCredentials('https://u:pw@example.test/a#private')).toBe('https://***@example.test/a')
+    expect(redactCredentials('https://user:two words@example.test/a')).toBe('https://***@example.test/a')
+  })
+
   it('masks userinfo, matching the URL parser at the LAST @ before the path', () => {
     expect(redactCredentials('https://user:hunter2@api.example.com/auth')).toBe('https://***@api.example.com/auth')
     // A `@` inside the password is legal; stopping at the first one would leak the rest of it.

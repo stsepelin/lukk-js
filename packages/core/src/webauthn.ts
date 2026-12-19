@@ -13,10 +13,7 @@ import type {
 export function base64urlToBuffer(value: string): ArrayBuffer {
   const pad = value.length % 4 === 0 ? '' : '='.repeat(4 - (value.length % 4))
   const binary = atob(value.replace(/-/g, '+').replace(/_/g, '/') + pad)
-  const bytes = new Uint8Array(binary.length)
-  // Stryker disable next-line EqualityOperator: `i <= binary.length` cannot be observed — the extra pass writes `charCodeAt(len)` (NaN) to an out-of-range index of an exactly-sized Uint8Array, which is a spec-level no-op even in strict mode.
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-  return bytes.buffer
+  return Uint8Array.from(binary, byte => byte.charCodeAt(0)).buffer
 }
 
 export function bufferToBase64url(buffer: ArrayBuffer): string {

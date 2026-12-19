@@ -21,6 +21,7 @@
  * Deliberately NOT under `server/utils`, so it is not auto-imported into the app.
  */
 
+import { isSessionPart } from '../shared'
 import { entombHead, forgetRefreshJournal } from './refresh-journal'
 
 /** Longer than any request that could still be carrying a replaced session. */
@@ -47,7 +48,7 @@ export function withholdSessionCookie(res: { getHeader: (name: string) => unknow
   if (queued === undefined) return
 
   const kept = (Array.isArray(queued) ? queued : [String(queued)])
-    .filter(cookie => String(cookie).slice(0, String(cookie).indexOf('=')) !== name)
+    .filter(cookie => !isSessionPart(String(cookie).slice(0, String(cookie).indexOf('=')), name))
 
   if (kept.length) res.setHeader('set-cookie', kept)
   else res.removeHeader('set-cookie')
@@ -163,13 +164,14 @@ async function viaStore<T>(operation: (store: SharedEndedSessions) => Promise<T>
   if (!store || Date.now() < flags.storeDownUntil) return fallback
 
   return new Promise<T>((resolve) => {
-    const fail = (error: unknown) => {
+    // A store error can include the connection URI or a command with the session key.
+    const fail = (reason: string) => {
       clearTimeout(timer)
       flags.storeDownUntil = Date.now() + SHARED_STORE_BACKOFF_MS
-      reportStoreFailure(error)
+      reportStoreFailure(reason)
       resolve(fallback)
     }
-    const timer = setTimeout(() => fail(new Error(`no answer within ${SHARED_STORE_TIMEOUT_MS}ms`)), SHARED_STORE_TIMEOUT_MS)
+    const timer = setTimeout(() => fail(`no answer within ${SHARED_STORE_TIMEOUT_MS}ms`), SHARED_STORE_TIMEOUT_MS)
 
     Promise.resolve().then(() => operation(store)).then((answer) => {
       clearTimeout(timer)
@@ -177,14 +179,14 @@ async function viaStore<T>(operation: (store: SharedEndedSessions) => Promise<T>
       // Only the flag resets, never the backoff — this only runs once the backoff has already elapsed.
       flags.storeFailureReported = false
       resolve(answer)
-    }, fail)
+    }, () => fail('store request failed'))
   })
 }
 
-function reportStoreFailure(error: unknown): void {
+function reportStoreFailure(reason: string): void {
   if (flags.storeFailureReported) return
   flags.storeFailureReported = true
-  console.error('[lukk-nuxt] session.sharedStore failed or timed out; replaced sessions are only guarded within each server process until it answers again.', error)
+  console.error('[lukk-nuxt] session.sharedStore failed or timed out; replaced sessions are only guarded within each server process until it answers again.', reason)
 }
 
 /** Test seam. */

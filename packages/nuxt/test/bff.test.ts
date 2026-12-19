@@ -758,14 +758,14 @@ describe('a session replaced or ended while a refresh for it was out', () => {
   it('answers 502 when lukk can\'t be reached at all, instead of escaping as a 500', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const session = makeSession({ access: 'A', refresh: 'rA' })
+    __test.runtimeConfig.lukk = { ...__test.runtimeConfig.lukk, baseURL: 'https://offline.test/auth' }
     mockFetch().fetch = vi.fn(async () => { throw new TypeError('fetch failed') })
     const event = makeEvent({ path: '/api/_lukk/session/claim', method: 'POST', body: '{}', headers: sameOrigin, session })
 
     expect(await run(event)).toEqual({ message: 'lukk could not be reached.' })
     expect(event.status).toBe(502)
     expect(session.clear).not.toHaveBeenCalled()
-    // Diagnosable: the cause is reported (once per target and cause, like the app-API proxy).
-    expect(error).toHaveBeenCalled()
+    expect(error.mock.calls).toEqual([['[lukk] app-API proxy failed for https://offline.test']])
   })
 
   it('answers 502 when lukk sends its headers and then stalls the body, rather than hanging', async () => {

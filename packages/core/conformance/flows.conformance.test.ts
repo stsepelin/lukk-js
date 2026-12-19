@@ -92,15 +92,19 @@ function verifyAgainstJwks(token: string, jwks: { keys: Array<Record<string, str
   const [h, p, s] = token.split('.')
   if (!h || !p || !s) return false
   const header = JSON.parse(Buffer.from(h, 'base64url').toString()) as { kid?: string, alg: string }
-  const jwk = jwks.keys.find(k => k.kid === header.kid) ?? jwks.keys[0]
-  if (!jwk) return false
+  const jwk = jwks.keys.find(k => k.kid === header.kid)
+  if (!header.kid || !jwk || header.alg !== ALGORITHM || jwk.alg !== ALGORITHM) return false
   const key = createPublicKey({ key: jwk as object, format: 'jwk' })
   const data = Buffer.from(`${h}.${p}`)
   const sig = Buffer.from(s, 'base64url')
   // Pin the alg from the expected config (ALGORITHM), NOT the token header — mirrors lukk's
   // own invariant. JWS ECDSA signatures are raw r||s (IEEE P1363), not DER — tell node so.
+  if (ALGORITHM.startsWith('ML-DSA-')) {
+    return jwk.kty === 'AKP' && !('priv' in jwk) && key.asymmetricKeyType === ALGORITHM.toLowerCase()
+      && cryptoVerify(null, data, key, sig)
+  }
   return ALGORITHM.startsWith('ES')
-    ? cryptoVerify('sha256', data, { key, dsaEncoding: 'ieee-p1363' }, sig)
+    ? cryptoVerify(ALGORITHM === 'ES384' ? 'sha384' : 'sha256', data, { key, dsaEncoding: 'ieee-p1363' }, sig)
     : cryptoVerify('RSA-SHA256', data, key, sig)
 }
 

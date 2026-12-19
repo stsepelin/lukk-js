@@ -26,7 +26,16 @@ default is safe.
 
 ## Upgrading to the next patch release from 0.12.0
 
-Fixes from the 2026-11 audit. Nothing was renamed or removed; these are the ones an app can notice.
+### Large sealed sessions in BFF mode
+
+Small sessions retain their cookie format. A larger seal uses the existing name plus up to five suffixes, `.1` through `.5`. Deploy the new reader on every Nuxt instance before issuing large signatures. An older reader cannot open a split session. Preserve separate `Set-Cookie` fields and allow the combined `Cookie` header through each proxy. Budget up to 22,800 characters of sealed data plus cookie names, attributes and unrelated headers. A larger seal fails the write. When large signatures and step-up proofs are used together, evaluate a bounded 32 KiB header budget on every hop. Node defaults to 16 KiB.
+
+### Personalized renders and proxy diagnostics
+
+**Low impact.** Authenticated server renders now merge `Cookie` into `Vary` and reapply
+`Cache-Control: no-store`. Keep those headers at the CDN. Proxy and shared-store logs now
+omit raw paths, credentials and error details. Update log rules to use recognized error
+codes, upstream origins or timeout durations.
 
 ### A throttled refresh answers `429` in BFF mode, not `503` (`lukk-nuxt`)
 

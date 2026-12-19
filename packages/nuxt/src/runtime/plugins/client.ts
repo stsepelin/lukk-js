@@ -3,7 +3,7 @@ import { defineNuxtPlugin, useNuxtApp, useRuntimeConfig } from '#imports'
 import { useLukkAuth } from '../composables/useLukkAuth'
 import { useLukkSecret } from '../utils/secrets'
 import { confirmationHeaderName, isAuthRejection, LUKK_BFF_PREFIX, underAppBase } from '../shared'
-import { acrossTabs, dropStepUp, restoreState, settle } from '../utils/restore-state'
+import { acrossTabs, dropStepUp, pendingOperations, restoreState, settle } from '../utils/restore-state'
 import { dropLukkReloadState } from '../utils/reload-state'
 import { FOLLOW_SESSION, type FollowSession } from '../utils/sign-in'
 import { tokenSubject } from '../utils/token-subject'
@@ -92,9 +92,8 @@ export default defineNuxtPlugin({
         // Asked again after the wait: a sign-in QUEUED behind the one this waited for publishes itself as
         // the handover in the same tick, and this refresh then went out beside it. Each handover is waited
         // for once — a capped wait that ran out leaves it standing — so this ends.
-        for (let waited: Promise<unknown> | null = null; state.handover && state.handover !== waited;) {
-          waited = state.handover
-          await settle(waited)
+        for (const handover of pendingOperations(() => [state.handover])) {
+          await settle(handover)
           // Stryker disable next-line StringLiteral: never surfaced — every catcher maps a SupersededRefresh to null or `superseded`; the text is for a debugger.
           if (epoch !== state.epoch) throw new SupersededRefresh('lukk: a sign-in replaced the session before this refresh was sent')
         }

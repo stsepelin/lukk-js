@@ -105,6 +105,7 @@ describe('renewal before a render without hydration (ssrHydrate: false)', () => 
     const session = await unsealSession({} as never, { password: SESSION_PASSWORD }, seal)
     expect((session.data as { refresh?: string }).refresh).toBe('rt1')
     expect(page.headers.get('cache-control')).toBe('no-store')
+    expect(page.headers.get('vary')).toBe('Cookie')
 
     // Delivered when the page left: the link is taken then, and not before.
     expect(linkTakenAfterRender).toBe(true)

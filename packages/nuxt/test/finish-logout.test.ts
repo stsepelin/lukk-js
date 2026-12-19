@@ -261,6 +261,17 @@ describe('finish-logout middleware (BFF)', () => {
     expect(event.context.lukkEndedSession).toEqual({ key: 'S1', marker: '__Host-lukk-signed-out', session: '__Host-lukk-session' })
   })
 
+  it('forwards a complete re-sealed session after failed logout, with no sibling parts', async () => {
+    const cookies = ['__Host-lukk-session=~3~A', '__Host-lukk-session.1=B', '__Host-lukk-session.2=C']
+    const event = makeEvent({ fetch: vi.fn<LocalFetch>(async () => {
+      const res = new Response(null, { status: 503 })
+      for (const cookie of [...cookies, '__Host-lukk-admin-session.1=another']) res.headers.append('set-cookie', cookie)
+      return res
+    }) })
+    await run(event)
+    expect(event.appended).toEqual(cookies.map(c => ['set-cookie', c]))
+  })
+
   it('does not call it over on a renewal the proxy re-sealed before its logout failed — only the note\'s clearing says that', async () => {
     const resealed = '__Host-lukk-session=RESEALED; Path=/; HttpOnly; Secure; SameSite=Strict'
     const event = makeEvent({ fetch: vi.fn<LocalFetch>(async () => {
