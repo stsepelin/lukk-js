@@ -1,5 +1,43 @@
 # lukk-core
 
+## 0.13.0
+
+### Patch Changes
+
+- bc9cb7d: The 2026-11 audit: three parallel passes over the BFF server, `lukk-core` and the Nuxt runtime, plus a contract check against lukk's `fix/audit-2026-11`. No Blocker; every finding is fixed and pinned by a test.
+
+  **lukk-core**
+
+  - **Credentials could reach a foreign origin with an empty or `/` `baseURL`.** `request('\t/evil.com/x')` was judged same-origin on its canonical form and then joined from the raw string, which the URL parser turns into `//evil.com/x` — with the bearer and the confirmation token attached. The join now uses the string the guard judged. lukk-nuxt never passes a caller's path with such a base; a raw consumer could.
+  - **`onTokens` and `onUnauthenticated` fire once per refresh**, not once per request that was waiting on it.
+  - **A 401 that lands after the token was already renewed retries with it** instead of spending a second rotation; it is still refused with `SESSION_CHANGED` if the new token is another account's, and still renews if that token is refused too.
+  - `Content-Type: application/json` is defaulted for a string body only, so a `FormData` or `URLSearchParams` body keeps its own type and boundary.
+  - `restore()` answers `null` for a 2xx that is not a token pair, as its type says.
+  - `shapeUser` no longer unwraps a user that has an `id` and a `data` attribute of its own.
+  - `LukkError.message` is always a non-empty string, and `errors` is only ever an object or array (never a string or number); `retryAfter` reads at most nine digits.
+
+  **lukk-nuxt**
+
+  - **BFF: a response slower than ten minutes could write an ended session's cookie back** — over the new session's after a sign-in (a false logout at the next refresh), or over the one a logout cleared. A session that ends while a response is out for it — here, or on another instance through `session.sharedStore` — now leaves a tombstone that withholds that cookie however late it arrives.
+  - **BFF: lukk's `Retry-After` is relayed** on a `429` or a timed `423`, so `LukkError.retryAfter` is set in BFF mode as it already was in direct mode.
+  - **Another tab changed the session and the user could not be reloaded:** the tab no longer keeps showing the previous account while acting as the new one. It shows `restoreFailed` (retry with `initSession()`); nothing that holds the session is cleared.
+  - **A step-up that answers after a logout, a sign-in, another tab's account change or a renewal that came back as another account is not recorded** — password and passkey alike.
+  - **`useLukkFetch` sent the bearer to the app's origin for a path ofetch does not join.** ufo reads more as a scheme than the URL grammar does (`user_profiles:batchGet`, `.well-known:x`), leaves such a path unjoined, and the browser resolves it against the page; it is now treated as what it is, a path on the page's origin, and gets credentials only if that is the API's. Never an attacker's origin.
+  - A refresh that was waiting on a failed sign-in no longer goes out beside the sign-in queued behind it.
+  - BFF: a 2xx from `/refresh` that is not a token pair is treated as an outage rather than sealed; a `GET` to `/api/_lukk/logout` is a `405`, not a logged `502`; a replacing sign-in revokes the pair the old session holds when lukk answers, not the one read before the call; `Vary` gains `Cookie` instead of being overwritten; the app-API proxy's `502` is `private, no-store`; a `Connection` option that is not a header name no longer answers `500`.
+  - The module refuses a `mode` that is neither `'bff'` nor `'direct'`, judges a session secret set through `runtimeConfig.lukk.sessionPassword` (the environment variable still wins, as at runtime), and warns when a production build talks to lukk or the app API over plain `http://` on another host.
+- c4bc37f: Three limits the 2026-11 audit wrote down and left, now fixed.
+
+  **lukk-nuxt**
+
+  - **A throttled refresh is told as a throttle, with lukk's own wait.** When lukk answered a refresh `429`, the BFF's `/refresh` answered a bare `503`: the app could say neither why nor for how long, where direct mode's refresh rejects with a `429` and `retryAfter`. It now answers `429` and passes on lukk's `Retry-After` (delay-seconds only). The session is kept, as before, and the client does not retry by itself — that is only for the BFF's own `503`, a refresh still out.
+  - **A page brought back from the back/forward cache re-checks who it is.** A frozen page is delivered no message from other tabs, so signing out and pressing Back showed the signed-in page again, and a sign-in in another tab meanwhile left the previous account on screen. On `pageshow` with `persisted`, the tab now asks (in direct mode, renewing from the cookie first). Nobody has said the session changed, so an answer that cannot be had changes nothing — Back while offline is not a logout — and a pending 2FA challenge or an earned step-up is dropped only when the answer names someone else, or no one.
+
+  **lukk-core**
+
+  - **`credentialToJSON` says which kind of authenticator answered, and writes extension buffers properly.** `authenticatorAttachment` is included where the browser reports one, and a buffer anywhere in the extension results is written as base64url — `JSON.stringify` wrote each as `{}`. Two members are left out on purpose: `prf.results` (key material derived for the page) and `largeBlob.blob`. They never reached the server before, by that same accident; lukk reads neither, and they do not belong in a request body. An app that wants either on its own server sends it itself.
+- 6c490d9: Decode WebAuthn base64url values directly into a byte array and check that extension strings are preserved during credential serialization.
+
 ## 0.12.0
 
 ### Minor Changes

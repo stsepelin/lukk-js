@@ -227,6 +227,20 @@ describe('logout() with an access token lukk rejects', () => {
     expect(calls.map(c => c.path)).toEqual(['/logout', '/logout']) // the failed early send only
   })
 
+  it('never sends a suspended logout after the evidence of a newer sign-in can expire', async () => {
+    vi.useFakeTimers()
+    const calls = boot('direct', () => json(undefined, 204))
+    const state = restoreState(__test.nuxtApp)
+    state.finishingLogout = Date.now() - 86_400_000
+    await useLukkAuth().logout()
+    expect(state.logoutStoodDown).toBe(true)
+    expect(calls).toEqual([])
+
+    state.finishingLogout = Date.now() - 86_399_999
+    await useLukkAuth().logout()
+    expect(calls.map(c => c.path)).toEqual(['/logout'])
+  })
+
   it('also sends it when the page goes hidden — iOS Safari may never fire pagehide', async () => {
     let onVisibility!: () => void
     let visibility = 'visible'

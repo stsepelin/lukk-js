@@ -99,6 +99,16 @@ describe('api-proxy integration (real h3 + upstream)', () => {
     expect(received.body.toString()).toContain('value') // field transited
   })
 
+  it('refuses a cookie-authenticated POST without source proof before refreshing', async () => {
+    const mint = await fetch(`${proxyURL}/__mint`)
+    const cookie = mint.headers.get('set-cookie')!.split(';')[0]!
+    const before = refreshCalls
+    const res = await fetch(`${proxyURL}/api/orders`, { method: 'POST', headers: { cookie, 'x-lukk-ssr': '1' } })
+    expect(refreshCalls).toBe(before)
+    expect(res.status).toBe(403)
+    expect(res.headers.has('set-cookie')).toBe(false)
+  })
+
   it('proactively refreshes an expired session, injects the new bearer, and rotates the session cookie', async () => {
     // Mint a real sealed session carrying an expired access token + a refresh token.
     const mint = await fetch(`${proxyURL}/__mint`)

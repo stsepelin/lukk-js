@@ -195,7 +195,7 @@ describe('finish-logout middleware (BFF)', () => {
       'cookie': '__Host-lukk-logout=1; __Host-lukk-session=sid:S1',
       'origin': '',
       'referer': '',
-      'sec-fetch-site': '',
+      'sec-fetch-site': 'same-origin',
       'sec-fetch-mode': '',
       'sec-fetch-dest': '',
     })
@@ -259,6 +259,28 @@ describe('finish-logout middleware (BFF)', () => {
     expect(event.deleted).toEqual([])
     // Recorded regardless: whatever this response carries is checked again before its headers go out.
     expect(event.context.lukkEndedSession).toEqual({ key: 'S1', marker: '__Host-lukk-signed-out', session: '__Host-lukk-session' })
+  })
+
+  it('forwards obsolete tail deletions only alongside a live replacement session', async () => {
+    const shrink = ['__Host-lukk-session.1=; Max-Age=0', '__Host-lukk-session.2=']
+    const replacement = '__Host-lukk-session=renewed; Path=/'
+    const respond = async (...cookies: string[]) => {
+      const event = makeEvent({ fetch: vi.fn<LocalFetch>(async () => {
+        const res = new Response(null, { status: 503 })
+        for (const cookie of cookies) res.headers.append('set-cookie', cookie)
+        return res
+      }) })
+      forgetLogoutFailures()
+      await run(event)
+      return event.appended
+    }
+    expect(await respond(...shrink, replacement, '__Host-lukk-admin-session.1=; Max-Age=0'))
+      .toEqual([...shrink, replacement].map(c => ['set-cookie', c]))
+    expect(await respond(...shrink, SESSION_CLEARED)).toEqual([])
+    expect(await respond(...shrink, '__Host-lukk-session=')).toEqual([])
+    expect(await respond(...shrink, '__Host-lukk-session=', replacement))
+      .toEqual([...shrink, replacement].map(c => ['set-cookie', c]))
+    expect(await respond(...shrink, '__Host-lukk-admin-session=other')).toEqual([])
   })
 
   it('forwards a complete re-sealed session after failed logout, with no sibling parts', async () => {

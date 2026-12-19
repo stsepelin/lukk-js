@@ -61,6 +61,13 @@ function send(method: string, path: string, chunks: string[], headers: Record<st
 }
 
 describe('auth proxy over real h3', () => {
+  it('rejects cookie-bearing POSTs without source evidence before contacting the backend', async () => {
+    received = {}
+    const res = await send('POST', '/api/_lukk/login', ['{}'], { 'cookie': 'lukk-session=present', 'content-type': 'application/json' })
+    expect(res.status).toBe(403)
+    expect(received).toEqual({})
+  })
+
   it('forwards a body within the limit intact', async () => {
     const body = JSON.stringify({ email: 'é@example.com', pad: 'x'.repeat(900) })
     expect((await send('POST', '/api/_lukk/login', [body], { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) })).status).toBe(200)

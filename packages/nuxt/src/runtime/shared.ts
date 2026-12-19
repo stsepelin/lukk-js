@@ -54,11 +54,36 @@ export function sessionMaxAgeError(value: unknown): string {
  */
 export function isResolvableBase(base: string): boolean {
   try {
-    const { protocol } = new URL(base)
-    return protocol === 'http:' || protocol === 'https:'
+    const { protocol, username, password } = new URL(base)
+    return !username && !password && (protocol === 'http:' || protocol === 'https:')
   }
   catch {
     return false
+  }
+}
+
+// Backslashes act as separators for special URLs. The parser drops tabs and line breaks.
+export function isRootRelative(value: string): boolean {
+  return /^\/(?![/\\\t\r\n])/.test(value)
+}
+
+/**
+ * Both build-time values and the resolved Nitro environment must be safe before any public config
+ * is sent. Even a failed fetch leaves the URL in the client payload. Never quote a rejected value.
+ */
+export function assertSafeEndpoints(server: unknown, client: unknown): void {
+  const { baseURL, apiTarget } = server as { baseURL: string, apiTarget: string }
+  const { baseURL: publicBase, apiBaseURL, userEndpoint } = client as { baseURL: string, apiBaseURL: string, userEndpoint: string }
+  for (const value of [baseURL, apiTarget, publicBase, apiBaseURL, userEndpoint]) {
+    if (!value) continue
+    // Resolve against a fixed base so protocol-relative and backslash forms get checked too.
+    // The URL parser distinguishes credentials from an @ inside a path or query.
+    let url: URL
+    try { url = new URL(value, 'https://app.invalid') }
+    catch {
+      throw new Error('[lukk-nuxt] Invalid endpoint URL. Remove any URL credentials.')
+    }
+    if (url.username || url.password) throw new Error('[lukk-nuxt] Remove URL credentials from endpoint settings.')
   }
 }
 
@@ -70,7 +95,10 @@ export function isResolvableBase(base: string): boolean {
  * userinfo — stopping at the first would leave a password fragment behind for `//u:p@ss@host/`.
  */
 export function redactCredentials(value: string): string {
-  return value.split(/[?#]/, 1)[0]!.replace(/\/\/[^/]*@/, '//***@')
+  const clean = value.split(/[?#]/, 1)[0]!
+  // A stray ? or # inside a password can make the parser treat the @ as part of a query.
+  if (value.includes('@', clean.length)) return '[redacted]'
+  return clean.replace(/\/\/[^/]*@/, '//***@')
 }
 
 /**

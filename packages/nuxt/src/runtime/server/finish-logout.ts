@@ -101,10 +101,14 @@ export default defineEventHandler(async (event) => {
   // path here treats the session as ended (the record) and the visitor as signed out (the note).
   // …and not onto a response a sign-in has replaced meanwhile: it would land after the newer cookie and
   // strand the session the visitor just signed into.
+  // When a seal shrinks, its obsolete tails must be deleted along with the live replacement.
+  // Never send a detached tail deletion or a cleared head, which could damage a later sign-in.
   const keepCookies = !(await sessionReplaced(key))
-  for (const cookie of forwarded) {
-    if (keepCookies && isSessionPart(nameOf(cookie), session) && !cookie.startsWith(`${nameOf(cookie)}=;`) && cookie !== `${nameOf(cookie)}=`) {
-      appendResponseHeader(event, 'set-cookie', cookie)
+  const liveHead = (cookie: string) => nameOf(cookie) === session && !cookie.startsWith(`${session}=;`) && cookie !== `${session}=`
+  if (keepCookies && forwarded.some(liveHead)) {
+    for (const cookie of forwarded) {
+      const name = nameOf(cookie)
+      if (name === session ? liveHead(cookie) : isSessionPart(name, session)) appendResponseHeader(event, 'set-cookie', cookie)
     }
   }
   // Checked again before the headers go out, whatever happened here: a sign-in elsewhere meanwhile must not
@@ -179,7 +183,7 @@ async function send(event: H3Event): Promise<Response | undefined> {
       'cookie': getRequestHeader(event, 'cookie')!,
       'origin': '',
       'referer': '',
-      'sec-fetch-site': '',
+      'sec-fetch-site': 'same-origin',
       'sec-fetch-mode': '',
       'sec-fetch-dest': '',
     },

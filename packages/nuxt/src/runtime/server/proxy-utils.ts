@@ -470,21 +470,13 @@ export function isForeignSubresource(event: H3Event): boolean {
 export function isForeignOrigin(event: H3Event, secure = true): boolean {
   if (event.method === 'GET' || event.method === 'HEAD') return false
 
-  // Browsers send this on every request and non-browsers send it never, so when it IS present and
-  // says cross-site, that is decisive — including for a request whose `Origin` we'd otherwise have
-  // to reason about.
-  //
-  // Stryker disable next-line StringLiteral: the `?? ''` fallback is unkillable — it is only reached
-  // when the header is absent, and NO string is in that two-element array, so every replacement for
-  // it yields the same `false`. (Line-granular, so the two array literals are ignored with it; they
-  // stay pinned by the cross-site/same-site cases in proxy-utils.test.ts.)
-  if (['cross-site', 'same-site'].includes(getRequestHeader(event, 'sec-fetch-site') ?? '')) return true
-
+  // The proxies receive cookie credentials automatically. Missing provenance cannot prove the
+  // request is trusted. A browser cannot set Sec-Fetch-Site itself, and an in-process caller can
+  // provide it explicitly. An actual Origin must still match, even with same-origin metadata.
+  const site = getRequestHeader(event, 'sec-fetch-site')
+  if (site === 'cross-site' || site === 'same-site') return true
   const origin = getRequestHeader(event, 'origin')
-  // Absent Origin is left permissive: every browser sends it on a non-GET, so this is a non-browser
-  // caller — which has no sealed cookie to ride. `SameSite=Strict` is the primary layer here; this
-  // check is the second one.
-  if (!origin) return false
+  if (!origin) return !!getRequestHeader(event, 'cookie') && site !== 'same-origin'
 
   const host = getRequestHeader(event, 'host')
 

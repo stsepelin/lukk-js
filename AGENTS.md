@@ -19,12 +19,12 @@ lukk-js is the first-party client for [lukk](https://github.com/stsepelin/lukk) 
 
 **Do:**
 - Use the composables; don't reimplement what they do.
-  - `useLukkAuth()` — login/logout, reactive `user`/`loggedIn`, 2FA (`pendingTwoFactor` → `verifyTwoFactor`), session restore, `revokeOtherSessions`.
+  - `useLukkAuth()` — login, registration, logout, reactive `user`/`loggedIn`, 2FA (`pendingTwoFactor` → `verifyTwoFactor`), session restore, `revokeOtherSessions`.
   - `useLukkFetch()` — an auth-aware fetch for **your own** Laravel API: single-flight 401 refresh, and it rejects with a typed `LukkError` (`{ status, message, errors }`).
   - `useLukkForm(initial)` — a reactive form: fields live under `form.data.*`; it binds a Laravel `422` bag to per-field `form.errors`; it auto-sends `multipart/form-data` when a field holds a `File`/`Blob`. Use it for login, registration, and any form.
   - `useLukkTwoFactor` / `useLukkPasskeys` / `useLukkConfirmation`, and the `lukk-auth` / `lukk-guest` route middleware.
 - Set `NUXT_LUKK_SESSION_PASSWORD` (≥ 32 chars) in `bff` mode.
-- Build **registration** yourself — lukk has no register endpoint. POST your form (via `useLukkForm`) to your own Laravel route; the backend mints tokens with `$user->startSession()`.
+- Use `useLukkAuth().register(input)` when the backend enables [registration](https://stsepelin.github.io/lukk-docs/registration). Handle a two-factor challenge or a pending registration that requires verification. Use a custom route only for an application-specific flow.
 - Customize login on the **backend** (`Lukk::authenticateUsing`), not the client. To send extra login fields, that's a backend concern; the client's `login()` payload is intentionally minimal.
 - Let `LukkError` drive UI: a `422` binds to a form; other statuses rethrow for you to branch on.
 

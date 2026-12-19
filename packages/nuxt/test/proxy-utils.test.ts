@@ -777,6 +777,17 @@ describe('isForeignOrigin', () => {
     expect(post({ 'sec-fetch-site': 'same-origin', 'origin': 'https://app.test', 'host': 'app.test' })).toBe(false)
   })
 
+  it('requires source evidence for cookie-bearing unsafe requests even with a render header', () => {
+    const req = { 'host': 'app.test', 'cookie': '__Host-lukk-session=sealed', 'x-lukk-ssr': '1' }
+    expect(post(req)).toBe(true)
+    expect(post({ ...req, 'sec-fetch-site': 'none' })).toBe(true)
+    expect(post({ ...req, 'sec-fetch-site': 'same-origin' })).toBe(false)
+    expect(post({ ...req, origin: 'https://app.test' })).toBe(false)
+    expect(post({ ...req, 'origin': 'null', 'sec-fetch-site': 'same-origin' })).toBe(true)
+    expect(post({ ...req, 'origin': 'https://evil.test', 'sec-fetch-site': 'same-origin' })).toBe(true)
+    expect(post({ ...req, 'sec-fetch-site': 'same-site', 'origin': 'https://app.test' })).toBe(true)
+  })
+
   it('leaves a non-browser caller alone, and never gates a safe method', () => {
     // No Origin on a non-GET means no browser, hence no sealed cookie to ride. SameSite=Strict is
     // the primary layer; this is the second.

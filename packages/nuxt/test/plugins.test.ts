@@ -350,6 +350,16 @@ describe('session.client plugin — a logout the previous page never finished', 
     removeItem: (k: string) => { store.delete(k) },
   }
 
+  it('removes expired sign-in evidence on app startup even without a logout note', async () => {
+    vi.stubGlobal('localStorage', fakeStorage)
+    store.set('lukk:signed-in-at:/admin/', String(Date.now() - 86_400_000))
+    restoreState(__test.nuxtApp).scope = '/admin/'
+    await (sessionPlugin as unknown as () => Promise<void>)()
+    expect(store.has('lukk:signed-in-at:/admin/')).toBe(false)
+    vi.unstubAllGlobals()
+    store.clear()
+  })
+
   it('finishes it before restoring anything — reading this app\'s note, not another on the origin', async () => {
     vi.stubGlobal('sessionStorage', fakeStorage)
     restoreState(__test.nuxtApp).scope = '/admin/'

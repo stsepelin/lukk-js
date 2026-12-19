@@ -59,8 +59,13 @@ test('the next page ends only the session that logout was for — not one signed
   await login(page, a.email, a.password)
 
   await visit(page, `/dashboard?away=${encodeURIComponent(AWAY)}`)
+  // Keep the logout pending deterministically. On a fast backend the original request can
+  // otherwise finish before the navigation and legitimately clear the note we need to test.
+  const logoutURL = `${API_ROOT}/auth/logout`
+  await context.route(logoutURL, route => route.fulfill({ status: 503, json: { message: 'Unavailable' } }))
   await page.getByTestId('logout-leave').click()
   await page.waitForURL(AWAY)
+  await context.unroute(logoutURL) // a mistaken logout of B below must really reach the backend
 
   // The note is really standing, and names A. Without this the test is vacuous: every assertion below is
   // about B SURVIVING, which an implementation with no note mechanism at all satisfies too.

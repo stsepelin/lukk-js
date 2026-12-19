@@ -30,6 +30,19 @@ const signedInKey = (scope = '/') => `lukk:signed-in-at:${scope}`
 /** Long enough for the navigation that follows a logout; short enough not to outlive its purpose. */
 export const PENDING_LOGOUT_TTL_MS = 60_000
 
+// Keep evidence of a replacement session past the one-minute replay window. An in-flight
+// logout can still be waiting on a user returning to a suspended tab. This record has no token.
+export const SIGN_IN_RETENTION_MS = 86_400_000
+const expiry = new Map<string, ReturnType<typeof setTimeout>>()
+
+function schedule(key: string, delay: number, remove: () => void): void {
+  clearTimeout(expiry.get(key))
+  expiry.set(key, setTimeout(() => {
+    expiry.delete(key)
+    remove()
+  }, delay))
+}
+
 export interface PendingLogout {
   /** When the logout was asked for. */
   at: number
@@ -43,7 +56,10 @@ export interface PendingLogout {
 /** Note a logout asked for at `now`, for the session `fid` if known. */
 export function notePendingLogout(scope?: string, fid?: string, now = Date.now()): void {
   // `JSON.stringify` drops an undefined `fid`, so a note for an unknown session carries only `at`.
-  try { sessionStorage.setItem(noteKey(scope), JSON.stringify({ at: now, fid })) }
+  try {
+    sessionStorage.setItem(noteKey(scope), JSON.stringify({ at: now, fid }))
+    schedule(noteKey(scope), PENDING_LOGOUT_TTL_MS, () => clearPendingLogout(scope, now))
+  }
   catch { /* no note */ }
 }
 
@@ -63,8 +79,29 @@ export function noteSignIn(scope: string | undefined, sentAt: number): void {
   // note written between them, and the next page load would honour that note and end the newer session.
   // Never forwards past now either — see `signedInSince`.
   const now = Date.now()
-  try { localStorage.setItem(signedInKey(scope), String(Math.min(Math.max(sentAt, lastSignIn(scope)), now))) }
+  try {
+    localStorage.setItem(signedInKey(scope), String(Math.min(Math.max(sentAt, lastSignIn(scope)), now)))
+    expireSignIn(scope)
+  }
   catch { /* no record */ }
+}
+
+/** On every page load and successful sign-in, arrange cleanup for this app alone. Recheck
+ * the value just before removal so an older page cannot expire a later sign-in from another tab. */
+export function expireSignIn(scope?: string): void {
+  const key = signedInKey(scope)
+  const last = lastSignIn(scope)
+  if (!last) return
+  const remove = () => {
+    try {
+      if (lastSignIn(scope) === last) localStorage.removeItem(key)
+    }
+    catch { /* the browser can refuse deletion */ }
+  }
+  const remaining = last + SIGN_IN_RETENTION_MS - Date.now()
+  // Tampered and far-future timestamps must not produce an overflowing browser timer.
+  if (remaining <= 0 || remaining > SIGN_IN_RETENTION_MS) remove()
+  else schedule(key, remaining, remove)
 }
 
 /**
@@ -83,7 +120,13 @@ export function readPendingLogout(scope?: string, now = Date.now()): PendingLogo
   // reading it — has a negative age, so an upper bound alone honoured it forever, while `signedInSince`
   // disbelieved the equally-future sign-in record and nothing could stand it down.
   const age = now - note.at
-  if (age < 0 || age >= PENDING_LOGOUT_TTL_MS) return undefined
+  if (age < 0 || age >= PENDING_LOGOUT_TTL_MS) {
+    clearPendingLogout(scope, note.at)
+    return undefined
+  }
+  // Navigation discards the original timer. If restore fails, the note still
+  // expires at its original deadline, even without another read.
+  schedule(noteKey(scope), PENDING_LOGOUT_TTL_MS - age, () => clearPendingLogout(scope, note.at))
   return note.fid !== undefined || !signedInSince(scope, note.at) ? note : undefined
 }
 
