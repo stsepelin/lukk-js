@@ -304,12 +304,16 @@ export function heldConfirmation(id: string | undefined): string | undefined {
  * sealed in, and the session checked again: the step-up's cookie is out, and this one lands after it.
  */
 export async function endedOrConfirmationCarried(session: { id?: string, data: TokenSession, update: (update: TokenSession) => Promise<unknown> }): Promise<boolean> {
-  for (;;) {
-    if (await sessionEnded(sessionKey(session))) return true
-    const late = heldConfirmation(sessionKey(session))
-    if (late === undefined || late === session.data.confirmation) return false
-    await session.update({ confirmation: late })
-  }
+  if (await sessionEnded(sessionKey(session))) return true
+  const late = heldConfirmation(sessionKey(session))
+  if (late === undefined || late === session.data.confirmation) return false
+  await session.update({ confirmation: late })
+  // A writer that did not install the confirmation must not release a stale
+  // cookie or keep retrying the same write.
+  if (session.data.confirmation !== late) return true
+  // Sealing yields to other responses. Recheck both logout and the current
+  // confirmation after each write, even if another step-up just arrived.
+  return endedOrConfirmationCarried(session)
 }
 
 /** The most sessions whose confirmation is held at once (`holdConfirmation`); past it, a new one is not held. */

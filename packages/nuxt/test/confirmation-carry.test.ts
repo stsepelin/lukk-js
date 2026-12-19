@@ -227,6 +227,19 @@ async function stepUp(browser: Browser): Promise<void> {
 }
 
 describe('a step-up confirmation and a slower response from the same session (BFF)', () => {
+  it('withholds the cookie if a write completes without carrying the step-up', async () => {
+    const sid = 'failed-carry'
+    const update = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(new Error('Repeated an ineffective write'))
+    holdConfirmation(sid, jwt(now() + 60))
+    try {
+      expect(await endedOrConfirmationCarried({ data: { sid }, update })).toBe(true)
+      expect(update).toHaveBeenCalledOnce()
+    }
+    finally {
+      forgetRefreshJournal(sid)
+    }
+  })
+
   it('re-seals a late confirmation once and stops as soon as the session carries it', async () => {
     const sid = 'carry-once'
     const confirmation = jwt(now() + 60)

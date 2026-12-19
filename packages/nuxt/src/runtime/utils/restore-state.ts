@@ -103,6 +103,14 @@ export function settleRefresh(nuxtApp: object, timeoutMs = REFRESH_SETTLE_TIMEOU
   return settle(restoreState(nuxtApp).refreshing, timeoutMs)
 }
 
+/** Re-read the live slots after each await, without waiting twice on a stalled operation. */
+export function* pendingOperations(read: () => (Promise<unknown> | null)[]) {
+  const waited = new Set<Promise<unknown>>()
+  let pending: Promise<unknown> | null | undefined
+  for (; (pending = read().find(p => p != null && !waited.has(p))); waited.add(pending))
+    yield pending
+}
+
 /** Resolve once `pending` settles either way, or after `timeoutMs` — whichever comes first. */
 export function settle(pending: Promise<unknown> | null, timeoutMs = REFRESH_SETTLE_TIMEOUT): Promise<void> {
   if (pending === null) return Promise.resolve()
@@ -147,13 +155,8 @@ async function handOver<T>(nuxtApp: object, send: () => Promise<T>, startsSessio
   // it: a refresh that was itself waiting on a failed sign-in resumes in the same tick as the sign-in
   // queued behind that one, and both went out together. Each is waited for ONCE — a capped wait that ran
   // out leaves its promise standing — so this ends.
-  const waited = new Set<Promise<unknown>>()
-  for (;;) {
-    const pending = [state.refreshing, state.ending, state.handover].find(p => p != null && !waited.has(p))
-    if (!pending) break
-    waited.add(pending)
+  for (const pending of pendingOperations(() => [state.refreshing, state.ending, state.handover]))
     await settle(pending)
-  }
   const logouts = state.logouts
 
   let issued = false
