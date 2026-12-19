@@ -124,6 +124,9 @@ export function readPendingLogout(scope?: string, now = Date.now()): PendingLogo
     clearPendingLogout(scope, note.at)
     return undefined
   }
+  // Navigation discards the original timer. If restore fails, the note still
+  // expires at its original deadline, even without another read.
+  schedule(noteKey(scope), PENDING_LOGOUT_TTL_MS - age, () => clearPendingLogout(scope, note.at))
   return note.fid !== undefined || !signedInSince(scope, note.at) ? note : undefined
 }
 

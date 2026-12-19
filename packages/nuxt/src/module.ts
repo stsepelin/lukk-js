@@ -346,7 +346,6 @@ export default defineNuxtModule<ModuleOptions>({
     // the proxies report that one honestly at request time.)
     const serverLukk = nuxt.options.runtimeConfig.lukk as { baseURL: string, apiTarget: string, sessionMaxAge: unknown, sessionPassword?: string }
     const publicLukk = nuxt.options.runtimeConfig.public.lukk as { baseURL: string, apiBaseURL: string, userEndpoint: string }
-    assertSafeEndpoints(serverLukk, publicLukk)
     // Direct mode's base is browser-resolved (the public copy); BFF's is server-fetched.
     const isDirect = options.mode === 'direct'
     const effectiveBase = isDirect ? publicLukk.baseURL : serverLukk.baseURL
@@ -416,55 +415,66 @@ export default defineNuxtModule<ModuleOptions>({
       fail(sessionMaxAgeError(serverLukk.sessionMaxAge))
     }
 
-    if (!effectiveBase) {
-      console.warn('[lukk-nuxt] `baseURL` is not set — point it at your lukk auth URL.')
-    }
-    else {
-      const error = baseError(effectiveBase, '`baseURL`', isDirect)
-      if (error) fail(error)
-      // Legitimate for local prod-mode testing, but also the shape of a dev `.env` reaching a real
-      // deploy — where SSR then calls the server's own loopback. Only the operator can tell those
-      // apart, so warn rather than throw.
-      if (!nuxt.options.dev && !nuxt.options._prepare && isLoopback(effectiveBase)) {
-        console.warn(`[lukk-nuxt] \`baseURL\` points at ${originOf(effectiveBase)} in a production build — a dev value may have leaked into this deploy.`)
+    validateEndpoints()
+
+    function validateEndpoints(): void {
+      try { assertSafeEndpoints(serverLukk, publicLukk) }
+      catch (error) {
+        // Preparation must still register types. Skip further URL diagnostics so they
+        // cannot echo credentials from a malformed deployment setting.
+        return fail((error as Error).message)
       }
-      warnIfCleartext(effectiveBase, '`baseURL`')
-    }
 
-    // BFF fetches `api.target` server-side through the same `resolveTarget` path as `baseURL`, so
-    // it fails identically. In direct mode it's the browser's app-API base instead, where a
-    // same-origin `/api` is legitimate — but `"undefined/api"` is just as broken.
-    const effectiveTarget = isDirect ? options.api.target : serverLukk.apiTarget
-    if (effectiveTarget && (isDirect || apiPath)) {
-      const error = baseError(effectiveTarget, '`api.target`', isDirect)
-      if (error) fail(error)
-      warnIfCleartext(effectiveTarget, '`api.target`')
-    }
-
-    // `apiBaseURL` is what `useLukkFetch` scopes the bearer against (`isSameOrigin`), and it's
-    // written through defu — so a consumer setting it directly would otherwise bypass every check
-    // above and could aim credentialed requests (cookies + bearer) at another origin.
-    if (publicLukk.apiBaseURL) {
-      const error = baseError(publicLukk.apiBaseURL, '`api.target` (apiBaseURL)', true)
-      if (error) fail(error)
-    }
-
-    // `user.endpoint` had no validation at all — not even the `"undefined/me"` unset-env-var check
-    // that motivated `baseError`. It is fetched with an EMPTY base, which is the one configuration
-    // where a protocol-relative value escapes, and it runs on every authenticated SSR render with
-    // the sealed session cookie attached.
-    if (publicLukk.userEndpoint) {
-      const error = baseError(publicLukk.userEndpoint, '`user.endpoint`', true)
-      if (error) fail(error)
-      if (!isDirect && isResolvableBase(publicLukk.userEndpoint)) {
-        fail(`[lukk-nuxt] \`user.endpoint\` "${redactCredentials(publicLukk.userEndpoint)}" must be a same-origin path in bff mode — `
-          + 'it is fetched server-side with the sealed session cookie attached.')
+      if (!effectiveBase) {
+        console.warn('[lukk-nuxt] `baseURL` is not set — point it at your lukk auth URL.')
       }
-    }
+      else {
+        const error = baseError(effectiveBase, '`baseURL`', isDirect)
+        if (error) fail(error)
+        // Legitimate for local prod-mode testing, but also the shape of a dev `.env` reaching a real
+        // deploy — where SSR then calls the server's own loopback. Only the operator can tell those
+        // apart, so warn rather than throw.
+        if (!nuxt.options.dev && !nuxt.options._prepare && isLoopback(effectiveBase)) {
+          console.warn(`[lukk-nuxt] \`baseURL\` points at ${originOf(effectiveBase)} in a production build — a dev value may have leaked into this deploy.`)
+        }
+        warnIfCleartext(effectiveBase, '`baseURL`')
+      }
 
-    // BFF deliberately keeps the lukk URL server-side; an override would ship it in the SSR payload.
-    if (!isDirect && publicLukk.baseURL) {
-      console.warn('[lukk-nuxt] `runtimeConfig.public.lukk.baseURL` is set in bff mode — the lukk URL is meant to stay server-side and will be exposed to the browser.')
+      // BFF fetches `api.target` server-side through the same `resolveTarget` path as `baseURL`, so
+      // it fails identically. In direct mode it's the browser's app-API base instead, where a
+      // same-origin `/api` is legitimate — but `"undefined/api"` is just as broken.
+      const effectiveTarget = isDirect ? options.api.target : serverLukk.apiTarget
+      if (effectiveTarget && (isDirect || apiPath)) {
+        const error = baseError(effectiveTarget, '`api.target`', isDirect)
+        if (error) fail(error)
+        warnIfCleartext(effectiveTarget, '`api.target`')
+      }
+
+      // `apiBaseURL` is what `useLukkFetch` scopes the bearer against (`isSameOrigin`), and it's
+      // written through defu — so a consumer setting it directly would otherwise bypass every check
+      // above and could aim credentialed requests (cookies + bearer) at another origin.
+      if (publicLukk.apiBaseURL) {
+        const error = baseError(publicLukk.apiBaseURL, '`api.target` (apiBaseURL)', true)
+        if (error) fail(error)
+      }
+
+      // `user.endpoint` had no validation at all — not even the `"undefined/me"` unset-env-var check
+      // that motivated `baseError`. It is fetched with an EMPTY base, which is the one configuration
+      // where a protocol-relative value escapes, and it runs on every authenticated SSR render with
+      // the sealed session cookie attached.
+      if (publicLukk.userEndpoint) {
+        const error = baseError(publicLukk.userEndpoint, '`user.endpoint`', true)
+        if (error) fail(error)
+        if (!isDirect && isResolvableBase(publicLukk.userEndpoint)) {
+          fail(`[lukk-nuxt] \`user.endpoint\` "${redactCredentials(publicLukk.userEndpoint)}" must be a same-origin path in bff mode — `
+            + 'it is fetched server-side with the sealed session cookie attached.')
+        }
+      }
+
+      // BFF deliberately keeps the lukk URL server-side; an override would ship it in the SSR payload.
+      if (!isDirect && publicLukk.baseURL) {
+        console.warn('[lukk-nuxt] `runtimeConfig.public.lukk.baseURL` is set in bff mode — the lukk URL is meant to stay server-side and will be exposed to the browser.')
+      }
     }
 
     // Auto-imported composables: useLukkAuth, useLukkTwoFactor, useLukkPasskeys, ...

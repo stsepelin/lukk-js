@@ -357,6 +357,20 @@ describe('lukk-nuxt module', () => {
     expect(numeric).not.toThrow(/user|123|tail/)
   })
 
+  it.each(['https://undefined:undefined/auth', 'https://user:private@api.test/auth'])(
+    'reports invalid endpoints safely in prepare and refuses them at build time (%s)',
+    (baseURL) => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        expect(() => setup({ mode: 'direct', baseURL }, { _prepare: true })).not.toThrow()
+        expect(error).toHaveBeenCalledWith(expect.stringContaining('URL credentials'))
+        expect(JSON.stringify(error.mock.calls)).not.toMatch(/private|undefined:undefined/)
+      }
+      finally { error.mockRestore() }
+      expect(() => setup({ mode: 'direct', baseURL })).toThrow('URL credentials')
+    },
+  )
+
   it('reports rather than throws during `nuxt prepare`, so postinstall/typecheck still work', () => {
     // `nuxt prepare` runs every module setup just to generate types and is wired into postinstall
     // in the Nuxt starters — throwing there would break `pnpm install` on a fresh clone that has

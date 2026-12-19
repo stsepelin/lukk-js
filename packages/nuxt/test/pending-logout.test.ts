@@ -31,6 +31,45 @@ describe('pending logout note (direct mode)', () => {
     expect(store.getItem(key)).toBeNull()
   })
 
+  it('expires the original note even if the tab never navigates or reads it', () => {
+    vi.useFakeTimers()
+    const store = memoryStorage()
+    vi.stubGlobal('sessionStorage', store)
+    const key = 'lukk:logging-out:/app/'
+    notePendingLogout('/app/', 'first')
+    vi.advanceTimersByTime(59_999)
+    expect(store.getItem(key)).not.toBeNull()
+    vi.advanceTimersByTime(1)
+    expect(store.getItem(key)).toBeNull()
+  })
+
+  it('resumes cleanup after navigation without extending the original deadline', () => {
+    vi.useFakeTimers()
+    const store = memoryStorage()
+    vi.stubGlobal('sessionStorage', store)
+    const key = 'lukk:logging-out:/app/'
+    const note = { at: Date.now() - 50_000, fid: 'first' }
+    store.setItem(key, JSON.stringify(note))
+    expect(readPendingLogout('/app/')).toEqual(note)
+    vi.advanceTimersByTime(9_999)
+    expect(readPendingLogout('/app/')).toEqual(note)
+    vi.advanceTimersByTime(1)
+    expect(store.getItem(key)).toBeNull()
+  })
+
+  it('does not expire a newer logout when the timer restored on navigation fires', () => {
+    vi.useFakeTimers()
+    const store = memoryStorage()
+    vi.stubGlobal('sessionStorage', store)
+    const key = 'lukk:logging-out:/app/'
+    store.setItem(key, JSON.stringify({ at: Date.now() - 59_999, fid: 'old' }))
+    expect(readPendingLogout('/app/')?.fid).toBe('old')
+    const replacement = JSON.stringify({ at: Date.now(), fid: 'new' })
+    store.setItem(key, replacement)
+    vi.advanceTimersByTime(1)
+    expect(store.getItem(key)).toBe(replacement)
+  })
+
   it('expires only the observed sign-in after one day, including after a page reload', () => {
     vi.useFakeTimers()
     const shared = memoryStorage()
