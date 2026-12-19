@@ -156,6 +156,13 @@ describe('the shared store, bounded', () => {
     expect(store.has).not.toHaveBeenCalled()
   })
 
+  it('keeps storage error details and session keys out of logs', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    useSharedEndedSessions({ mark: async () => {}, has: async (key) => { throw new Error(`connection failed for ${key}`) } })
+    expect(await sessionEndedHere('private-session')).toBe(false)
+    expect(error.mock.calls).toEqual([[expect.stringContaining('session.sharedStore'), 'store request failed']])
+  })
+
   it('disarms its timeout once the store answers, or fails', async () => {
     vi.useFakeTimers()
     vi.spyOn(console, 'error').mockImplementation(() => {})

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   base64urlToBuffer,
   bufferToBase64url,
@@ -160,7 +160,20 @@ describe('credentialToJSON', () => {
       response: { clientDataJSON: buf('c'), attestationObject: buf('a') },
     } as unknown as PublicKeyCredential
 
-    const json = credentialToJSON(credential)
+    // Enumerating a string recursively revisits its first character forever.
+    // Fail at the first descent into a scalar, before the stack overflows.
+    const entries = Object.entries
+    const enumerate = vi.spyOn(Object, 'entries').mockImplementation((value) => {
+      if (typeof value === 'string') throw new TypeError('Extension strings are leaves')
+      return entries(value)
+    })
+    let json
+    try {
+      json = credentialToJSON(credential)
+    }
+    finally {
+      enumerate.mockRestore()
+    }
 
     expect(json.clientExtensionResults).toEqual({
       credProps: { rk: true },

@@ -174,8 +174,7 @@ export function reachesLukk(target: string, base: string): boolean {
   const names = lastSegments(baseReadings)
   const { origin, pathname } = new URL(target)
   let path = pathname
-  // Stryker disable next-line EqualityOperator: equivalent — a script only a fifth decoding reveals sits in a path still decoding after four rounds, which `reaches` refuses on the first round's reading of the path itself. (`round--` never ends: that timeout is a synchronous loop, the detection.)
-  for (let round = 0; round < DECODING_ROUNDS; round++) {
+  for (const _ of DECODING_ROUNDS) {
     // Each `.php` is a reading, and each reading is judged in full — so the readings must stay few, or the cost is
     // quadratic in the path: an unauthenticated `GET /api/` + `a.php%3F` repeated to 16 KB took seconds of CPU
     // here, before any session was read. A path naming more scripts than any deploy has is refused instead.
@@ -315,7 +314,7 @@ function reaches(target: string, bases: URL[]): boolean {
     const path = routedPath(url.pathname)
     return roots.some(({ origin, root }) => routeUnder(path, root) !== null && (root !== '' || url.origin === origin))
   }
-  for (let round = 0; round < DECODING_ROUNDS; round++) {
+  for (const _ of DECODING_ROUNDS) {
     // lukk's own reading. Defence in depth since the dot-segment refusal above: whatever it catches, the cut
     // reading below catches too — that one decodes once more, which never strips a decoded `/auth/` prefix,
     // and the dot segments that could are refused above.
@@ -334,7 +333,7 @@ function reaches(target: string, bases: URL[]): boolean {
 }
 
 /** How many rounds of percent-decoding `reachesLukk` follows a path through. */
-const DECODING_ROUNDS = 4
+const DECODING_ROUNDS = Array.from({ length: 4 })
 
 /**
  * Whether some round of decoding `pathname` turns a whole segment into `.` or `..` — split on `/` and `\`,
@@ -343,8 +342,7 @@ const DECODING_ROUNDS = 4
  */
 function revealsDotSegment(pathname: string): boolean {
   let path = pathname
-  // Stryker disable next-line EqualityOperator: equivalent — a fifth round only reveals a dot in a segment still decoding after four, which keeps `reachesLukk`'s own loop changing too, and its cap refuses that path anyway. (`round--` never ends: that timeout is a synchronous loop, the detection.)
-  for (let round = 0; round < DECODING_ROUNDS; round++) {
+  for (const _ of DECODING_ROUNDS) {
     path = decodeAscii(path)
     // Without the tab, LF and CR the URL parser strips from anywhere in a URL before it collapses dots —
     // `.%09.` is `..` to every hop that re-parses. (Stripped from what is SPLIT only, so the next round
@@ -377,7 +375,7 @@ export function reportUnusableBase(label: string, base: string): void {
 }
 
 /**
- * Proxy failures already reported, keyed on target + cause, plus a cap on distinct keys.
+ * Proxy failures already reported, keyed on origin and a known network error code.
  *
  * An upstream outage fails EVERY request with the same cause, so logging per request turns a
  * downstream problem into a log-cost problem and buries whatever else is happening. Keying on the
@@ -385,16 +383,19 @@ export function reportUnusableBase(label: string, base: string): void {
  * the message is to distinguish "can't reach the upstream" from "built an illegal request", and a
  * blanket once-per-process would hide the second behind the first.
  *
- * The cap bounds the Set itself: a cause that embeds something variable would otherwise grow it
- * without limit, which is the same amplification in a different costume.
+ * Neither request paths nor transport error messages are safe to store or log. Both can
+ * contain credentials, user identifiers and other private data.
  */
 const reportedProxyFailures = new Set<string>()
 const PROXY_FAILURE_LOG_LIMIT = 20
 
-/** Report a failed proxy fetch once per distinct target+cause. */
+const PROXY_ERROR_CODES = new Set<unknown>(['ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'UND_ERR_INVALID_ARG'])
+
+/** Both callers pass an absolute URL from resolveTarget. Only its origin belongs in diagnostics. */
 export function reportProxyFailure(target: string, error: unknown): void {
-  const cause = (error as { cause?: { message?: string } })?.cause?.message
-  const key = `${target}|${cause ?? ''}`
+  const code = (error as { cause?: { code?: unknown } })?.cause?.code
+  const origin = new URL(target).origin
+  const key = PROXY_ERROR_CODES.has(code) ? `${origin} — ${code}` : origin
 
   if (reportedProxyFailures.has(key) || reportedProxyFailures.size >= PROXY_FAILURE_LOG_LIMIT) return
   reportedProxyFailures.add(key)
@@ -406,7 +407,7 @@ export function reportProxyFailure(target: string, error: unknown): void {
   // h3 swallows a failed fetch into an opaque 502 with the reason only on `error.cause`, which
   // Nuxt doesn't surface — so without this an unreachable upstream and an illegal outgoing request
   // look identical, and diagnosing one means instrumenting h3 by hand.
-  console.error(`[lukk] app-API proxy failed for ${redactCredentials(target)}${cause ? ` — ${cause}` : ''}${suppressed}`)
+  console.error(`[lukk] app-API proxy failed for ${key}${suppressed}`)
 }
 
 /** Cap on escape-rejection lines per process — an unauthenticated caller controls the rate. */
@@ -425,7 +426,7 @@ let escapesLogged = 0
  * The module validates both bases at build, so the config branch is only reachable when runtime
  * config is overridden after the build (e.g. `NUXT_LUKK_BASE_URL`).
  */
-export function rejectUnresolvedTarget(event: H3Event, base: string, label: string, subpath: string): { message: string } {
+export function rejectUnresolvedTarget(event: H3Event, base: string, label: string): { message: string } {
   if (!isResolvableBase(base)) {
     // A deployment fault, not a bad request — answer 5xx so uptime alerting, CDNs and health checks
     // treat a total auth outage as the server error it is, instead of filing it as client noise.
@@ -435,12 +436,11 @@ export function rejectUnresolvedTarget(event: H3Event, base: string, label: stri
     return { message: `Proxy target could not be resolved — check the ${label} configuration.` }
   }
   setResponseStatus(event, 400)
-  // Truncated + JSON-escaped (no forged lines) and capped: this is reachable unauthenticated on a
-  // GET, so an unbounded line-per-request would be a log-cost amplification vector.
+  // Record the rejection without reflecting a caller-controlled path into logs.
   if (escapesLogged < ESCAPE_LOG_LIMIT) {
     escapesLogged++
     const suppressed = escapesLogged === ESCAPE_LOG_LIMIT ? ' (further path rejections will not be logged)' : ''
-    console.warn(`[lukk] Rejected a proxy path that escapes ${label}: ${JSON.stringify(subpath.slice(0, 200))}${suppressed}`)
+    console.warn(`[lukk] Rejected a proxy path that escapes ${label}${suppressed}`)
   }
   return { message: 'Invalid path.' }
 }

@@ -205,8 +205,7 @@ function chainInto(journal: Map<string, Link>, token: string): [string, Link][] 
   const path: [string, Link][] = []
   let target = token
   // Bounded by the journal's size, as `chainFrom` is — a loop would otherwise never end.
-  // Stryker disable next-line EqualityOperator: equivalent — one more hop around a loop lands on a link of the same loop, and lukk never issues a token it consumed, so outside a loop the `break` ends it first.
-  for (let hops = 0; hops < journal.size; hops++) {
+  for (const _ of journal.keys()) {
     const into = [...journal].find(([, link]) => link.pair.refresh === target)
     if (!into) break
     path.unshift(into)
@@ -220,8 +219,7 @@ function chainFrom(journal: Map<string, Link>, token: string): [string, Link][] 
   const path: [string, Link][] = [[token, journal.get(token)!]]
   // Bounded by the journal's size, which only matters for an upstream that handed back a token it had
   // already consumed: the chain would loop, and the process with it.
-  // Stryker disable next-line EqualityOperator: equivalent — one more hop around a loop lands on a link of the same loop, and lukk never issues a token it consumed, so outside a loop the `break` ends it first.
-  for (let hops = 0; hops < journal.size; hops++) {
+  for (const _ of journal.keys()) {
     const hop = path.at(-1)![1].pair.refresh!
     const next = journal.get(hop)
     if (!next) break

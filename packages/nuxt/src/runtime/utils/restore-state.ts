@@ -105,7 +105,7 @@ export function settleRefresh(nuxtApp: object, timeoutMs = REFRESH_SETTLE_TIMEOU
 
 /** Resolve once `pending` settles either way, or after `timeoutMs` — whichever comes first. */
 export function settle(pending: Promise<unknown> | null, timeoutMs = REFRESH_SETTLE_TIMEOUT): Promise<void> {
-  if (!pending) return Promise.resolve()
+  if (pending === null) return Promise.resolve()
 
   return new Promise((resolve) => {
     const timer = setTimeout(resolve, timeoutMs)

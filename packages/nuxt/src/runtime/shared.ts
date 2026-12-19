@@ -63,14 +63,14 @@ export function isResolvableBase(base: string): boolean {
 }
 
 /**
- * Mask any `user:pass@` in a base before it reaches a log. These messages surface in CI build logs
+ * Drop query and fragment values and mask userinfo before a base reaches a log. These messages surface in CI build logs
  * (often publicly readable), in the `nuxt dev` error overlay, and in server logs.
  *
  * The match is greedy up to the LAST `@` before the path, matching how the URL parser splits
  * userinfo — stopping at the first would leave a password fragment behind for `//u:p@ss@host/`.
  */
 export function redactCredentials(value: string): string {
-  return value.replace(/\/\/[^/\s]*@/, '//***@')
+  return value.split(/[?#]/, 1)[0]!.replace(/\/\/[^/]*@/, '//***@')
 }
 
 /**
@@ -125,6 +125,11 @@ export function signedOutCookieName(secure: boolean, name?: string): string {
   return secure ? `__Host-lukk${ns}-signed-out` : `lukk${ns}-signed-out`
 }
 
+// A stale response must withhold every fragment, including any queued deletions.
+export function isSessionPart(candidate: string, name: string): boolean {
+  return candidate === name || (candidate.startsWith(name) && /^\.[1-5]$/.test(candidate.slice(name.length)))
+}
+
 /**
  * Whether a cookie name is one of lukk's own BFF cookies for ANY app — the sealed session, and the two
  * that drive a logout (an upstream that could set those would sign a visitor out, or keep them in) — the
@@ -133,7 +138,7 @@ export function signedOutCookieName(secure: boolean, name?: string): string {
  * to the browser, even a co-hosted sibling app's, whatever the `api.forwardSetCookie` allow-list says.
  */
 export function isSessionCookieName(name: string): boolean {
-  return /^(__Host-)?lukk-([\w.-]+-)?(session|logout|signed-out)$/.test(name)
+  return /^(__Host-)?lukk-([\w.-]+-)?(session(?:\.[1-5])?|logout|signed-out)$/.test(name)
 }
 
 /** The default step-up header, and the fallback when a configured one is unusable. */

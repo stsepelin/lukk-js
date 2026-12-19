@@ -447,8 +447,8 @@ describe('app-API proxy', () => {
 
   it('never forwards ANY lukk session cookie — its own OR a co-hosted app\'s — even if allow-listed', async () => {
     ;(__test.runtimeConfig.lukk as Record<string, unknown>).cookieNamespace = 'admin' // → __Host-lukk-admin-session
-    ;(__test.runtimeConfig.lukk as Record<string, unknown>).apiForwardSetCookie = ['__Host-lukk-admin-session', '__Host-lukk-session', 'locale']
-    upstreamSetCookie = ['__Host-lukk-admin-session=EVIL; Path=/', '__Host-lukk-session=OTHER; Path=/', 'locale=en']
+    ;(__test.runtimeConfig.lukk as Record<string, unknown>).apiForwardSetCookie = ['__Host-lukk-admin-session', '__Host-lukk-session', '__Host-lukk-admin-session.5', '__Host-lukk-session.1', 'locale']
+    upstreamSetCookie = ['__Host-lukk-admin-session=EVIL; Path=/', '__Host-lukk-session=OTHER; Path=/', '__Host-lukk-session.1=EVIL', '__Host-lukk-admin-session.5=EVIL', 'locale=en']
     const e = ev({ path: '/api/me' })
     await run(e)
     // Both this app's namespaced session cookie AND a co-hosted app's default-named one are dropped —
@@ -1108,13 +1108,14 @@ describe('proxy failure diagnostics', () => {
     // Nuxt doesn't surface — so an unreachable upstream and an illegal outgoing request look
     // identical. Shipping 0.10.0 with exactly that cost a user a bisect.
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const boom = Object.assign(new Error('fetch failed'), { cause: { message: `cause-${Math.random()}` } })
+    const boom = Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNREFUSED', message: 'secret-account' } })
     proxyRequest.mockRejectedValueOnce(boom)
 
     await expect(run(ev({ path: '/api/x', headers: { ...sameOrigin } }))).rejects.toBe(boom)
 
     expect(error).toHaveBeenCalledOnce()
-    expect(String(error.mock.calls[0]![0])).toContain(boom.cause.message)
+    expect(String(error.mock.calls[0]![0])).toContain(boom.cause.code)
+    expect(String(error.mock.calls[0]![0])).not.toContain(boom.cause.message)
   })
 
   it('logs once per distinct cause, not once per request', async () => {
@@ -1122,7 +1123,7 @@ describe('proxy failure diagnostics', () => {
     // downstream problem into a log-cost problem and buries whatever else is happening — the same
     // reasoning `reportUnusableBase` and the escape logger in this file already encode.
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const cause = { message: `outage-${Math.random()}` }
+    const cause = { code: 'ENOTFOUND' }
 
     for (let i = 0; i < 5; i++) {
       proxyRequest.mockRejectedValueOnce(Object.assign(new Error('fetch failed'), { cause }))
@@ -1137,8 +1138,8 @@ describe('proxy failure diagnostics', () => {
     // A blanket once-per-process would hide the second behind the first.
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
 
-    for (const message of [`first-${Math.random()}`, `second-${Math.random()}`]) {
-      proxyRequest.mockRejectedValueOnce(Object.assign(new Error('fetch failed'), { cause: { message } }))
+    for (const code of ['ETIMEDOUT', 'UND_ERR_INVALID_ARG']) {
+      proxyRequest.mockRejectedValueOnce(Object.assign(new Error('fetch failed'), { cause: { code } }))
       await expect(run(ev({ path: '/api/x', headers: { ...sameOrigin } }))).rejects.toThrow()
     }
 
@@ -1148,7 +1149,8 @@ describe('proxy failure diagnostics', () => {
   it('stays useful when the failure carries no cause', async () => {
     // A bare network error has no `cause`; the message must not trail an "undefined".
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    proxyRequest.mockRejectedValueOnce(new Error(`bare-${Math.random()}`))
+    __test.runtimeConfig.lukk = { ...__test.runtimeConfig.lukk, apiTarget: 'https://offline.test' }
+    proxyRequest.mockRejectedValueOnce(new Error('bare network failure'))
 
     await expect(run(ev({ path: '/api/x', headers: { ...sameOrigin } }))).rejects.toThrow()
 

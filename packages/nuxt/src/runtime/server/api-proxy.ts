@@ -1,13 +1,14 @@
-import { defineEventHandler, getRequestHeader, proxyRequest, setResponseStatus, useSession } from 'h3'
+import { defineEventHandler, getRequestHeader, proxyRequest, setResponseStatus } from 'h3'
 import { useRuntimeConfig } from '#imports'
-import { LUKK_BFF_PREFIX, LUKK_SSR_HEADER, confirmationHeaderName, isResolvableBase, isSessionCookieName, sessionCookieName, signedOutCookieName } from '../shared'
+import { LUKK_BFF_PREFIX, LUKK_SSR_HEADER, confirmationHeaderName, isResolvableBase, isSessionCookieName, isSessionPart, sessionCookieName, signedOutCookieName } from '../shared'
 import { accessExpired } from './access-token'
 import { hopByHopHeaders, isForeignOrigin, isForeignSubresource, pathTooLong, reachesLukk, reportProxyFailure, rejectUnresolvedTarget, requestPath, resolveTarget, SPOOFABLE_FORWARDING, varyWithCookie, viaHeader, visitorIp } from './proxy-utils'
 import { sessionEnded, sessionKey } from './ended-sessions'
 import { logoutNoted, withholdSignedOut } from './logout-note'
 import { revokeDroppedSession } from './revoke-dropped'
+import { openTokenSession } from './session-chunks'
 import { readSealedSession, sessionCookie as sessionCookieOptions, sessionSeal } from './sealed-session'
-import { deliverPair, endedOrConfirmationCarried, holdHead, refreshOnce, type TokenSession } from './refresh'
+import { deliverPair, endedOrConfirmationCarried, holdHead, refreshOnce } from './refresh'
 
 /**
  * Optional BFF app-API proxy. Forwards same-origin `${apiPath}/**` to the fixed
@@ -68,10 +69,9 @@ export default defineEventHandler(async (event) => {
   }
 
   // Subpath after the mount, contained to the fixed target by `resolveTarget`.
-  // Stryker disable next-line StringLiteral: `resolveTarget` strips a leading `/` from the subpath, so '/' and '' build the identical URL — and its other use, the escape log, is unreachable for a subpath that cannot escape.
-  const subpath = path.slice(apiPath.length) || '/'
+  const subpath = path.slice(apiPath.length)
   const base = resolveTarget(apiTarget, subpath)
-  if (!base) return rejectUnresolvedTarget(event, apiTarget, 'lukk `api.target`', subpath)
+  if (!base) return rejectUnresolvedTarget(event, apiTarget, 'lukk `api.target`')
 
   // Bounded before it is judged: `reachesLukk` reads the path on several rounds of decoding, in time linear in its
   // length, on a request no session gates — up to ~90 ms of CPU for the worst paths at the limit (four scripts
@@ -88,7 +88,7 @@ export default defineEventHandler(async (event) => {
   // script could POST `/api/auth/login` and read the tokens BFF mode exists to keep server-side. The
   // auth proxy is the only way to them. Decided on the resolved URL, the way lukk's router will see
   // it, not on the request path. An unresolvable `baseURL` fails closed: there is no telling then.
-  if (!isResolvableBase(baseURL)) return rejectUnresolvedTarget(event, baseURL, 'lukk `baseURL`', subpath)
+  if (!isResolvableBase(baseURL)) return rejectUnresolvedTarget(event, baseURL, 'lukk `baseURL`')
   if (reachesLukk(base, baseURL)) {
     setResponseStatus(event, 404)
     return { message: 'Not found.' }
@@ -112,7 +112,7 @@ export default defineEventHandler(async (event) => {
   // to the render, never to the browser, which then replayed the consumed token. The token goes on as it is.
   const inRender = getRequestHeader(event, LUKK_SSR_HEADER) === '1'
   if (!inRender && access && sealed.refresh && accessExpired(access)) {
-    const session = await useSession<TokenSession>(event, {
+    const session = await openTokenSession(event, {
       password: sessionPassword,
       name: sessionName,
       cookie: sessionCookieOptions(secure, sessionMaxAge),
@@ -147,7 +147,7 @@ export default defineEventHandler(async (event) => {
         if (newest === pair) return queued
         // Moved past it, and the links that led on have expired: not this cookie at all — the browser keeps
         // the newer one it holds.
-        if (!newest) return queued.filter(cookie => cookieName(cookie) !== sessionName)
+        if (!newest) return queued.filter(cookie => !isSessionPart(cookieName(cookie), sessionName))
         // h3 writes the seal into the response's queued `Set-Cookie`, replacing our cookie of that name.
         event.node.res.setHeader('set-cookie', queued)
         await session.update(newest)
@@ -158,7 +158,7 @@ export default defineEventHandler(async (event) => {
         event.node.res.removeHeader('set-cookie')
         if (!endedMeanwhile) return resealedCookies
         revokeDroppedSession(event, newest, baseURL, clientIp)
-        return resealedCookies.filter(cookie => cookieName(cookie) !== sessionName)
+        return resealedCookies.filter(cookie => !isSessionPart(cookieName(cookie), sessionName))
       }
     }
     else if (pair) {
@@ -183,13 +183,13 @@ export default defineEventHandler(async (event) => {
     // Both cookies, not just the marker: the queue may also hold a session the logout's renewal
     // re-sealed, and this response is finalised after the upstream answered — late enough to land over
     // the sign-in that replaced it and put the browser back on the previous account.
-    const ours = [signedOutCookieName(secure, cookieNamespace), sessionName]
+    const marker = signedOutCookieName(secure, cookieNamespace)
     const dropLogoutCookies = await withholdSignedOut(event)
     if (replaced) return []
     // The newest pair, if the session rotated the one re-sealed above while the upstream was answering:
     // left as is, this cookie landed over the newer one with a token already spent.
     const queued = resealNewest ? await resealNewest(toCookieArray(sessionCookie)) : toCookieArray(sessionCookie)
-    return queued.filter(cookie => !dropLogoutCookies || !ours.includes(cookieName(cookie)))
+    return queued.filter(cookie => !dropLogoutCookies || (cookieName(cookie) !== marker && !isSessionPart(cookieName(cookie), sessionName)))
   }
 
   // Force `Accept: application/json` so auth/validation errors render as JSON (see
@@ -326,7 +326,7 @@ export default defineEventHandler(async (event) => {
       }
     },
   }).catch(async (error: unknown) => {
-    // Once per distinct target+cause — an outage fails every request identically, and this file's
+    // Once per distinct origin and error code — an outage fails every request identically, and this file's
     // sibling reporters already learned that lesson (see `reportUnusableBase`).
     reportProxyFailure(base, error)
 

@@ -18,7 +18,7 @@ describe('resolveTarget', () => {
   })
 
   it('returns null for an unusable base (the config fault)', () => {
-    expect(resolveTarget('undefined/auth', '/forgot-password')).toBeNull()
+    expect(resolveTarget('undefined/auth')).toBeNull()
     expect(resolveTarget('', '/login')).toBeNull()
     // Parses as scheme `localhost:` with a null origin — containment would be meaningless.
     expect(resolveTarget('localhost:3000/auth', '/login')).toBeNull()
@@ -447,6 +447,19 @@ describe('reachesLukk', () => {
   })
 
   describe('a long path, or one naming many scripts', () => {
+    // Check the cut-off on small inputs before exercising long paths.
+    it.each([
+      ['/a.php/b.php/c.php/d.php/x', false],
+      ['/a.php/b.php/c.php/d.php/e.php/x', true],
+      ['/a.php.php.php.php.php', true],
+      ['/a.PHP/b.php/c.php/d.php/e.ph%09p', true],
+      // Only a further decoding round names the fifth.
+      ['/a.php/b.php/c.php/d.php/e%252ephp', true],
+    ])('reads %s as reaching lukk: %s — only past four scripts in one round', (path, refused) => {
+      // Four is past any front controller a real path names, and keeps the readings few, whatever the length.
+      expect(reachesLukk(`https://api.test${path}`, 'https://api.test/auth')).toBe(refused)
+    })
+
     const repeat = (shape: string, length: number) => `/${shape.repeat(Math.ceil(length / shape.length)).slice(0, length)}`
     const shapes = ['a.php%3F', '.php/', '.php', '.php%2F', '.php%5C', '.php%252F', '.php%25252F', '.php%09/', '.ph%09p/']
     const bases = ['https://api.test/auth', 'https://api.test/public/index.php/api/v1/auth']
@@ -460,18 +473,6 @@ describe('reachesLukk', () => {
       const started = performance.now()
       expect(reachesLukk(target, base)).toBe(true)
       expect(performance.now() - started).toBeLessThan(250)
-    })
-
-    it.each([
-      ['/a.php/b.php/c.php/d.php/x', false],
-      ['/a.php/b.php/c.php/d.php/e.php/x', true],
-      ['/a.php.php.php.php.php', true],
-      ['/a.PHP/b.php/c.php/d.php/e.ph%09p', true],
-      // Only a further decoding round names the fifth.
-      ['/a.php/b.php/c.php/d.php/e%252ephp', true],
-    ])('reads %s as reaching lukk: %s — only past four scripts in one round', (path, refused) => {
-      // Four is past any front controller a real path names, and keeps the readings few, whatever the length.
-      expect(reachesLukk(`https://api.test${path}`, 'https://api.test/auth')).toBe(refused)
     })
 
     it.each(['/legacy/report.php', '/api/index.php/users', '/download.php?x=1', '/files/my%20file.pdf'])('leaves %s as it was', (path) => {
@@ -503,7 +504,7 @@ describe('rejectUnresolvedTarget', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const event = ev()
 
-    const body = rejectUnresolvedTarget(event, 'undefined/auth', '`baseURL`', '/forgot-password')
+    const body = rejectUnresolvedTarget(event, 'undefined/auth', '`baseURL`')
 
     // A server misconfiguration, not a bad request: 4xx would keep 5xx alerting silent through a
     // total auth outage and let CDNs file it as client noise.
@@ -516,7 +517,7 @@ describe('rejectUnresolvedTarget', () => {
     expect(error).toHaveBeenCalledOnce()
     expect(String(error.mock.calls[0]![0])).toContain('undefined/auth')
     // Named by the setting at fault: the app-API proxy reports its own.
-    expect(rejectUnresolvedTarget(ev(), 'undefined/api', 'lukk `api.target`', '/x').message).toContain('check the lukk `api.target` configuration')
+    expect(rejectUnresolvedTarget(ev(), 'undefined/api', 'lukk `api.target`').message).toContain('check the lukk `api.target` configuration')
   })
 
   it('logs a broken base once per value, not once per request', () => {
@@ -525,7 +526,7 @@ describe('rejectUnresolvedTarget', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const base = `undefined/auth-${Math.random()}` // unreported base, independent of test order
 
-    for (let i = 0; i < 5; i++) expect(rejectUnresolvedTarget(ev(), base, '`baseURL`', '/x').message).toContain('could not be resolved')
+    for (let i = 0; i < 5; i++) expect(rejectUnresolvedTarget(ev(), base, '`baseURL`').message).toContain('could not be resolved')
 
     expect(error).toHaveBeenCalledOnce()
   })
@@ -534,31 +535,12 @@ describe('rejectUnresolvedTarget', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const event = ev()
 
-    const body = rejectUnresolvedTarget(event, 'https://api.example.com/auth', '`baseURL`', '../admin')
+    const body = rejectUnresolvedTarget(event, 'https://api.example.com/auth', '`baseURL`')
 
     expect(event.status).toBe(400)
     expect(body).toEqual({ message: 'Invalid path.' })
     expect(warn).toHaveBeenCalledOnce()
-    expect(String(warn.mock.calls[0]![0])).toContain('../admin')
-    // Exact, because both ends of the line carry weight. The path is JSON-quoted, so a `\n` inside
-    // it can't forge a second log entry; and the "further rejections" notice belongs only on the
-    // line that actually exhausts the budget — on every line it reads as though logging stopped at
-    // the first request, which is the opposite of what happened.
-    expect(String(warn.mock.calls[0]![0])).toBe('[lukk] Rejected a proxy path that escapes `baseURL`: "../admin"')
-  })
-
-  it('truncates the path it echoes into the log', () => {
-    // The subpath is attacker-chosen and reachable unauthenticated, so an unbounded echo makes each
-    // rejection cost whatever the caller wants it to — the same amplification the count cap below
-    // exists to stop, priced per line instead of per request.
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-
-    rejectUnresolvedTarget(ev(), 'https://api.example.com/auth', '`baseURL`', `../${'a'.repeat(250)}tail`)
-
-    const line = String(warn.mock.calls[0]![0])
-    expect(line).toContain('a'.repeat(190)) // still says enough to identify the path
-    expect(line).not.toContain('tail')
-    expect(line.length).toBeLessThan(260)
+    expect(String(warn.mock.calls[0]![0])).toBe('[lukk] Rejected a proxy path that escapes `baseURL`')
   })
 
   // Last in the file on purpose: the escape-log budget is module-level, so exhausting it here
@@ -566,7 +548,7 @@ describe('rejectUnresolvedTarget', () => {
   it('caps escape-rejection logging, which an unauthenticated caller can drive', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
-    for (let i = 0; i < 80; i++) rejectUnresolvedTarget(ev(), 'https://api.example.com/auth', '`baseURL`', `../${i}`)
+    for (let i = 0; i < 80; i++) rejectUnresolvedTarget(ev(), 'https://api.example.com/auth', '`baseURL`')
 
     // Every request is still rejected; only the log line is bounded per process.
     expect(warn.mock.calls.length).toBeLessThanOrEqual(50)
@@ -826,9 +808,20 @@ describe('reportProxyFailure', () => {
     return (await import('../src/runtime/server/proxy-utils')).reportProxyFailure
   }
 
+  it('omits request data and untrusted causes from the log and the deduplication key', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const report = await fresh()
+    for (const id of ['one', 'two']) {
+      report(`https://user:pass@api.test/account/${id}?code=sensitive`, {
+        cause: { code: `UNKNOWN_${id}`, message: 'Bearer credential\nforged line' },
+      })
+    }
+    expect(error.mock.calls).toEqual([['[lukk] app-API proxy failed for https://api.test']])
+  })
+
   it('survives an error carrying no cause, and says so plainly', async () => {
     // What h3 rejected with is whatever the fetch threw — a non-Error value, or nothing at all on
-    // an aborted request — so every hop down to `.cause.message` has to be optional. A TypeError
+    // an aborted request — so every hop down to `.cause.code` has to be optional. A TypeError
     // raised here would replace the 502 the caller is in the middle of reporting with a crash
     // inside the logger, which is the one place that must not fail.
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -837,7 +830,7 @@ describe('reportProxyFailure', () => {
     expect(() => report('https://api.test/users', undefined)).not.toThrow()
     // Exact: nothing trails the target when there is no cause to name, and the "further failures"
     // notice belongs to the line that exhausts the budget — twenty distinct failures away.
-    expect(String(error.mock.calls[0]![0])).toBe('[lukk] app-API proxy failed for https://api.test/users')
+    expect(String(error.mock.calls[0]![0])).toBe('[lukk] app-API proxy failed for https://api.test')
   })
 
   it('treats an empty cause as no cause, in the dedup key as well as in the line', async () => {
@@ -856,13 +849,11 @@ describe('reportProxyFailure', () => {
   // Last in the block on purpose: it spends the whole per-process budget, so anything added after
   // it would see a logger that has already gone quiet.
   it('caps the number of distinct failures it will ever log', async () => {
-    // The dedup key includes the cause, so a cause embedding something variable (a request id, a
-    // timestamp) would grow the Set without bound — the same log amplification in a different
-    // costume, plus a slow leak. The last line it emits says it has stopped.
+    // The last line emitted for distinct upstream origins says it has stopped.
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
 
     for (let i = 0; i < 30; i++) {
-      reportProxyFailure('https://api.test', Object.assign(new Error('x'), { cause: { message: `distinct-${i}` } }))
+      reportProxyFailure(`https://api-${i}.test`, new Error('x'))
     }
 
     expect(error).toHaveBeenCalledTimes(20)

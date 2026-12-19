@@ -89,8 +89,20 @@ describe('resolveHydrationAccess', () => {
 
   it('returns null for an anonymous request (no sealed cookie) without opening the session', async () => {
     cookieValue = undefined
-    expect(await resolveHydrationAccess(ev())).toBeNull()
+    const event = ev()
+    expect(await resolveHydrationAccess(event)).toBeNull()
+    expect(event.context.lukkPerVisitor).toBeUndefined()
+    expect(setResponseHeader).not.toHaveBeenCalled()
     expect(useSession).not.toHaveBeenCalled()
+  })
+
+  it('varies an authenticated render on the cookie and preserves the existing variation', async () => {
+    const event = ev()
+    event.node.res.setHeader('vary', 'Accept-Language')
+    unsealResult = { data: { access: freshJwt() } }
+    await resolveHydrationAccess(event)
+    expect(setResponseHeader).toHaveBeenCalledWith(event, 'vary', 'Accept-Language, Cookie')
+    expect(event.context.lukkPerVisitor).toBe(true)
   })
 
   it('returns null when the session password is unset (cannot unseal)', async () => {
@@ -146,7 +158,7 @@ describe('resolveHydrationAccess', () => {
 
     expect(result).toBe('NEW_ACCESS')
     // Rotates through the shared single-flight, keyed on the real session (id from the seal).
-    expect(refreshOnce).toHaveBeenCalledWith(sessionObj, 'https://lukk/auth', '')
+    expect(refreshOnce).toHaveBeenCalledWith(expect.objectContaining({ id: sessionObj.id, data: sessionObj.data, update: expect.any(Function) }), 'https://lukk/auth', '')
     // Reseals onto the RESPONSE (h3 update → Set-Cookie the browser receives).
     expect(sessionUpdate).toHaveBeenCalledWith({ access: 'NEW_ACCESS', refresh: 'r2' })
     // Mirrors the fresh seal into the in-process REQUEST cookie: the stale session is swapped,
@@ -248,7 +260,7 @@ describe('resolveHydrationAccess', () => {
 
     await resolveHydrationAccess(event)
 
-    expect(refreshOnce).toHaveBeenCalledWith(sessionObj, 'https://lukk/auth', '198.51.100.23')
+    expect(refreshOnce).toHaveBeenCalledWith(expect.objectContaining({ id: sessionObj.id, data: sessionObj.data, update: expect.any(Function) }), 'https://lukk/auth', '198.51.100.23')
   })
 
   it('returns null (defers to the client) when the refresh fails or the session was revoked', async () => {

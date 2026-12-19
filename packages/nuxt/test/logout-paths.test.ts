@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CONFIRMED_KEY, READY_KEY, RESTORE_FAILED_KEY } from '../src/runtime/keys'
-import { restoreState } from '../src/runtime/utils/restore-state'
+import { restoreState, signIn } from '../src/runtime/utils/restore-state'
 import { __test, useState } from './mocks/imports'
 
 import { useLukkAuth } from '../src/runtime/composables/useLukkAuth'
@@ -32,6 +32,23 @@ function page() {
 }
 
 afterEach(() => { __test.reset(); vi.unstubAllGlobals(); vi.restoreAllMocks(); api.mockReset() })
+
+it('waits once for a completed logout that is still published during sign-in', async () => {
+  const app = {}
+  const state = restoreState(app)
+  let finished = false
+  const ending = Promise.resolve().then(() => { finished = true })
+  let reads = 0
+  Object.defineProperty(state, 'ending', {
+    get() {
+      if (++reads > 3) throw new Error('Sign-in kept polling the same logout')
+      return ending
+    },
+  })
+  const send = vi.fn(async () => finished)
+  expect(await signIn(app, send, () => false)).toEqual({ result: true, current: true })
+  expect(send).toHaveBeenCalledOnce()
+})
 
 describe('useLukkAuth — what a fresh app starts from', () => {
   it('starts signed out, unresolved, with no challenge and no step-up', () => {

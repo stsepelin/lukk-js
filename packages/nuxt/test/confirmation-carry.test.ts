@@ -11,7 +11,7 @@ import apiProxy from '../src/runtime/server/api-proxy'
 import { resolveHydrationAccess, withholdIfReplaced } from '../src/runtime/server/hydrate'
 import { useSharedEndedSessions } from '../src/runtime/server/ended-sessions'
 import { forgetRefreshJournal, refreshHeads, confirmationsHeld } from '../src/runtime/server/refresh-journal'
-import { CONFIRMATIONS_HELD_LIMIT, deliverPair, dropConfirmation, holdConfirmation } from '../src/runtime/server/refresh'
+import { CONFIRMATIONS_HELD_LIMIT, deliverPair, dropConfirmation, endedOrConfirmationCarried, holdConfirmation, type TokenSession } from '../src/runtime/server/refresh'
 import { LUKK_BFF_PREFIX } from '../src/runtime/shared'
 
 const SESSION_PASSWORD = 'p'.repeat(32)
@@ -227,6 +227,26 @@ async function stepUp(browser: Browser): Promise<void> {
 }
 
 describe('a step-up confirmation and a slower response from the same session (BFF)', () => {
+  it('re-seals a late confirmation once and stops as soon as the session carries it', async () => {
+    const sid = 'carry-once'
+    const confirmation = jwt(now() + 60)
+    const data: TokenSession = { sid }
+    const update = vi.fn(async (patch: TokenSession) => {
+      if (data.confirmation !== undefined) throw new Error('Already carried this confirmation')
+      expect(patch).toEqual({ confirmation })
+      Object.assign(data, patch)
+    })
+    holdConfirmation(sid, confirmation)
+    try {
+      expect(await endedOrConfirmationCarried({ data, update })).toBe(false)
+      expect(update).toHaveBeenCalledOnce()
+      expect(data.confirmation).toBe(confirmation)
+    }
+    finally {
+      forgetRefreshJournal(sid)
+    }
+  })
+
   it('survives an app-API long-poll that re-sealed the session before it and lands after it', async () => {
     const sid = `poll-${Math.random()}`
     const browser = await Browser.signedIn(sid)

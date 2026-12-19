@@ -18,15 +18,13 @@ describe('warnIfSessionTooLarge', () => {
   })
 
   it('says what breaks and what to trim', () => {
-    // The failure it warns about is silent — every request just turns anonymous — so the message is the
-    // only place the cause and the fix are ever named.
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
     warnIfSessionTooLarge(sessionOf(4000))
 
     const message = String(warn.mock.calls[0]![0])
     expect(message).toContain('RFC 6265bis §5.6')
-    expect(message).toContain('every request becomes anonymous')
+    expect(message).toContain('aggregate header limits')
     expect(message).toContain('Lukk::tokenClaimsUsing')
   })
 })

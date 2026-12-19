@@ -1,15 +1,16 @@
 import type { H3Event } from 'h3'
-import { sealSession, setResponseHeader, useSession } from 'h3'
+import { sealSession, setResponseHeader } from 'h3'
 import { useRuntimeConfig } from '#imports'
 import { sessionCookieName } from '../shared'
 import { accessExpired } from './access-token'
-import { visitorIp } from './proxy-utils'
+import { varyWithCookie, visitorIp } from './proxy-utils'
 import { sessionEnded, sessionKey, withholdSessionCookie } from './ended-sessions'
 import { logoutNoted } from './logout-note'
 import { revokeDroppedSession } from './revoke-dropped'
+import { openTokenSession, replaceRequestCookie } from './session-chunks'
 import { readSealedSessionWithId, sessionCookie, sessionSeal } from './sealed-session'
 import { warnIfSessionTooLarge } from './session-size'
-import { deliverPair, endedOrConfirmationCarried, holdHead, refreshOnce, type TokenSession } from './refresh'
+import { deliverPair, endedOrConfirmationCarried, holdHead, refreshOnce } from './refresh'
 
 interface LukkServerConfig {
   sessionPassword?: string
@@ -61,7 +62,11 @@ export async function resolveHydrationAccess(event: H3Event): Promise<string | n
   // Any request carrying a real session is per-user, whether or not this render ends up hydrating it:
   // components that fetch during SSR without gating on `ready` still render that account's data (the
   // app-API proxy serves a still-valid token), and a shared cache must not store the page.
+  // Restate both headers after rendering, just as on a logout. A later route handler
+  // can overwrite them after the session has already been resolved.
+  event.context.lukkPerVisitor = true
   setResponseHeader(event, 'cache-control', 'no-store')
+  setResponseHeader(event, 'vary', varyWithCookie(event.node.res.getHeader('vary')))
 
   // A logout the browser noted before this request: rendered signed out, even if lukk couldn't be told yet
   // (see `finish-logout`).
@@ -81,7 +86,7 @@ export async function resolveHydrationAccess(event: H3Event): Promise<string | n
 
   try {
     // A valid seal restores its id, so opening the read-write session here mints no cookie.
-    const session = await useSession<TokenSession>(event, {
+    const session = await openTokenSession(event, {
       password: sessionPassword!,
       name,
       cookie: sessionCookie(secure, sessionMaxAge),
@@ -200,14 +205,4 @@ function remember(event: H3Event, key: string | undefined, name: string, revoke?
 
 function hydratedSession(event: H3Event): HydratedSession | undefined {
   return (event.context as { lukkHydrated?: HydratedSession }).lukkHydrated
-}
-
-/** Swap our session cookie in the in-process request header for the freshly-rotated seal. */
-function replaceRequestCookie(event: H3Event, name: string, sealed: string): void {
-  const header = event.node.req.headers.cookie
-  const others = header
-    ? header.split(';').map((c: string) => c.trim()).filter((c: string) => c && !c.startsWith(`${name}=`))
-    : []
-  others.push(`${name}=${sealed}`)
-  event.node.req.headers.cookie = others.join('; ')
 }

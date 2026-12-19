@@ -1,7 +1,7 @@
 import type { H3Event } from 'h3'
 import { appendResponseHeader, defineEventHandler, deleteCookie, getCookie, getRequestHeader, getResponseHeader, setCookie, setResponseHeader } from 'h3'
 import { useRuntimeConfig } from '#imports'
-import { LUKK_BFF_PREFIX, logoutCookieName, sessionCookieName, signedOutCookieName, underAppBase } from '../shared'
+import { LUKK_BFF_PREFIX, isSessionPart, logoutCookieName, sessionCookieName, signedOutCookieName, underAppBase } from '../shared'
 import { sessionEnded, sessionKey, sessionReplaced } from './ended-sessions'
 import { varyWithCookie } from './proxy-utils'
 import type { EndedHere } from './logout-note'
@@ -103,7 +103,7 @@ export default defineEventHandler(async (event) => {
   // strand the session the visitor just signed into.
   const keepCookies = !(await sessionReplaced(key))
   for (const cookie of forwarded) {
-    if (keepCookies && nameOf(cookie) === session && !cookie.startsWith(`${session}=;`) && cookie !== `${session}=`) {
+    if (keepCookies && isSessionPart(nameOf(cookie), session) && !cookie.startsWith(`${nameOf(cookie)}=;`) && cookie !== `${nameOf(cookie)}=`) {
       appendResponseHeader(event, 'set-cookie', cookie)
     }
   }
@@ -134,10 +134,8 @@ function noteFailure(key: string, now = Date.now()): void {
   // rather than only at the limit — at most a thousand entries, and it leaves no branch whose absence
   // could only be seen through the size seam.
   for (const [held, until] of failedUntil) if (until <= now) failedUntil.delete(held)
-  for (const held of failedUntil.keys()) {
-    if (failedUntil.size < FAILURE_LIMIT) break
-    failedUntil.delete(held)
-  }
+  // This is the only insertion site. At capacity, one eviction makes room.
+  if (failedUntil.size === FAILURE_LIMIT) failedUntil.delete(failedUntil.keys().next().value!)
   failedUntil.set(key, now + RETRY_AFTER_FAILURE_MS)
 }
 
