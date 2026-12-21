@@ -169,17 +169,17 @@ export function signedInSince(scope: string | undefined, at: number, now = Date.
 }
 
 function readNote(raw: string | null | undefined): (PendingLogout & { fid?: string }) | undefined {
-  try {
-    const note = JSON.parse(raw ?? '') as { requestedAt?: unknown, familyHash?: unknown, at?: unknown, fid?: unknown } | null
-    if (typeof note?.requestedAt === 'number' && note.requestedAt > 0 && typeof note.familyHash === 'string') {
-      return { at: note.requestedAt, familyHash: note.familyHash }
-    }
-    // Stryker disable next-line OptionalChaining: equivalent — for a stored `null`, `note.at` throws inside this try and reads as no note all the same.
-    if (typeof note?.at !== 'number' || !(note.at > 0)) return undefined
-    return typeof note.fid === 'string' ? { at: note.at, fid: note.fid } : { at: note.at }
-  }
-  // Stryker disable next-line BlockStatement: equivalent — an emptied catch falls off the end, which returns undefined too.
+  let note: { requestedAt?: unknown, familyHash?: unknown, at?: unknown, fid?: unknown } | null
+  // Storage returns null for a missing key. It decodes just like a stored JSON null.
+  try { note = JSON.parse(String(raw)) }
   catch { return undefined }
+
+  if (note === null) return undefined
+  if (typeof note.requestedAt === 'number' && note.requestedAt > 0 && typeof note.familyHash === 'string') {
+    return { at: note.requestedAt, familyHash: note.familyHash }
+  }
+  if (typeof note.at !== 'number' || !(note.at > 0)) return undefined
+  return typeof note.fid === 'string' ? { at: note.at, fid: note.fid } : { at: note.at }
 }
 
 // A record that can't be read says nothing about a later sign-in, so the note stands.
