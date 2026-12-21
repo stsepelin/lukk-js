@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { REFRESHED_WITHOUT_TOKEN } from 'lukk-core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { READY_KEY } from '../src/runtime/keys'
@@ -474,6 +475,25 @@ describe('session.client plugin — a logout the previous page never finished', 
       expect(logout).not.toHaveBeenCalled()
       expect(store.has('lukk:logging-out:/')).toBe(false)
       expect(announce).not.toHaveBeenCalled() // that sign-in announced itself
+    })
+
+    it('never matches a family-bound logout to a restored token without a family', async () => {
+      vi.stubGlobal('sessionStorage', fakeStorage)
+      const requestedAt = Date.now()
+      // JSON.stringify serializes a missing array element as null. Even a note
+      // matching that digest cannot identify the session without a fid claim.
+      const familyHash = createHash('sha256').update(JSON.stringify(['/', requestedAt, null])).digest('base64url')
+      store.set('lukk:logging-out:/', JSON.stringify({ requestedAt, familyHash }))
+      initSession.mockImplementationOnce(async () => {
+        loggedIn.value = true
+        useLukkSecret('access').value = jwt({ sub: 1 })
+      })
+
+      await run()
+
+      expect(initSession).toHaveBeenCalledOnce()
+      expect(logout).not.toHaveBeenCalled()
+      expect(store.has('lukk:logging-out:/')).toBe(false)
     })
 
     it('drops the note when there was no session left to restore — and tells other tabs, which still show the account', async () => {

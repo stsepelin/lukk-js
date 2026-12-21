@@ -40,7 +40,12 @@ describe('pending logout note (direct mode)', () => {
   it('never treats a damaged digest as permission for a time-only logout', () => {
     const storage = memoryStorage()
     vi.stubGlobal('sessionStorage', storage)
-    for (const note of [{ requestedAt: 1000 }, { requestedAt: 1000, familyHash: 3 }, { requestedAt: 0, familyHash: 'invalid' }]) {
+    for (const note of [
+      { requestedAt: 1000 },
+      { requestedAt: 1000, familyHash: 3 },
+      { requestedAt: 0, familyHash: 'invalid' },
+      { requestedAt: '1000', familyHash: expectedHash('/', 1000, 'F1') },
+    ]) {
       storage.setItem('lukk:logging-out:/', JSON.stringify(note))
       expect(readPendingLogout(undefined, 1100)).toBeUndefined()
     }

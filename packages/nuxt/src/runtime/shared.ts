@@ -75,8 +75,8 @@ export function assertSafeEndpoints(server: unknown, client: unknown): void {
   const { baseURL, apiTarget } = server as { baseURL: string, apiTarget: string }
   const { baseURL: publicBase, apiBaseURL, userEndpoint } = client as { baseURL: string, apiBaseURL: string, userEndpoint: string }
   for (const value of [baseURL, apiTarget, publicBase, apiBaseURL, userEndpoint]) {
-    if (!value) continue
-    // Resolve against a fixed base so protocol-relative and backslash forms get checked too.
+    // Empty settings resolve to the credential-free base. Protocol-relative and
+    // backslash forms still go through the same URL parser.
     // The URL parser distinguishes credentials from an @ inside a path or query.
     let url: URL
     try { url = new URL(value, 'https://app.invalid') }
